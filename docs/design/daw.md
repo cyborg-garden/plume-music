@@ -95,12 +95,13 @@ A template holds eight MIDI tracks, named as above, in the order of the table.
   third-party plug-ins.
 - Monitor is set to In on each track.
 
-Templates live in `templates/`.
+Templates go in `templates/`. A file is added only after it passes the inspection
+below, so the folder is absent until the first one does.
 
 | File | Saved in |
 | --- | --- |
-| `templates/Plume.als` | The Live version is written here when the file is saved. |
-| `templates/Plume.logicx` | The Logic version is written here when the file is saved. |
+| `templates/Plume.als` | Not built. The Live version is written here when the file is saved. |
+| `templates/Plume.logicx` | Not built. The Logic version is written here when the file is saved. |
 
 A DAW opens files from older versions, not newer ones. Each template is saved in the
 oldest version on hand, and this table names it.
@@ -175,8 +176,10 @@ AbletonOSC source, read at commit `0ca6821`.
 | `/live/track/get/arrangement_clips/start_time` | start | `abletonosc/track.py` |
 | `/live/track/get/arrangement_clips/length` | start | `abletonosc/track.py` |
 
-A "set" message has no answer. Plume reads the value back with the matching "get"
-before it relies on it.
+A "set" message has no answer. For each value a recording depends on, Plume reads it
+back with the matching "get" before it relies on it: the port, the channel, the arm
+state, the playhead, playing and record. Monitor and the metronome are set and not
+read back.
 
 An answer carries the address of its question. A track answer also carries the track's
 number first. Plume matches both, so a late answer to an old question is never taken
@@ -205,8 +208,9 @@ plume ableton stop
 Flags: `--track PART=NAME` (repeats), `--port NAME`, `--wait SECONDS`, `--osc-port N`,
 `--reply-port N`, `--json`.
 
-The code is `src/plume/daw/ableton.py`. It uses the standard library only. `cli.py`
-holds the parser lines.
+The command is in a build only when `src/plume/daw/ableton.py` is. This section and
+[Tests](#tests) are the contract for that file. It uses the standard library only.
+`cli.py` holds the parser lines.
 
 ### A take
 
@@ -247,13 +251,16 @@ message, exit 1, and nothing recording.
 3. Wait for the MIDI port to appear among a track's inputs. The wait is 30 seconds
    unless `--wait` says otherwise. There is no fixed sleep.
 4. Find the end of the last clip in the whole arrangement, on every track.
-5. Put the playhead four beats after that end, or at the top of an empty set. Live
-   does not take a position past the song's length, so the target stays inside it.
+5. Put the playhead four beats after that end, or at the top of an empty set. The
+   target stays inside the song's length, on the assumption that Live does not take
+   a position past it (unverified).
 6. Read the playhead back.
 7. Point each track at the port and its channel, set Monitor to In, and arm it. Read
-   all three back.
-8. Turn the metronome off, turn record on, and start the transport.
-9. Read back that Live is playing and recording. If not, stop it again.
+   the port, the channel and the arm state back.
+8. Disarm each track that did not take all three, and read that back. A track that
+   still reads armed ends the command.
+9. Turn the metronome off, turn record on, and start the transport.
+10. Read back that Live is playing and recording. If not, stop it again.
 
 **The rule that does not bend.** Live records only when the playhead reads back after
 every clip in the set, within one beat of where Plume put it. A missing answer about
@@ -263,8 +270,9 @@ recorded over.
 `start` moves Live's transport, so it needs the same consent as a live take: a person
 at the terminal, or `PLUME_ALLOW_AUDIO=1`.
 
-A track that does not take the port or does not arm is named, and the rest record.
-When no track arms, nothing records.
+A track that does not take the port and its channel, or does not arm, is disarmed
+and named, and the rest record. Only a track on Plume's port and its own channel is
+armed when record goes on. When no track is ready, nothing records.
 
 ### stop
 
@@ -279,8 +287,8 @@ the take's tempo; `band.mid` in the take's folder carries it.
 
 ## Tests
 
-The tests run against a fake Live in `tests/ableton_fake.py`. No test reaches a real
-one.
+The tests run against a fake Live in `tests/ableton_fake.py`, which ships with the
+command. No test reaches a real one.
 
 - Plume's code sends from one function and binds in one function. The tests replace
   both with a guard.
@@ -290,13 +298,21 @@ one.
   only that process holds.
 - The proof runs before the first message. Without it the send raises and nothing
   leaves.
+- The fake holds its reply port for as long as it lives, and lends it to one client
+  at a time.
 - The fake speaks OSC with its own code, so an encoding mistake cannot cancel itself
   out.
 
 "Tested" in the docs for `plume ableton` waits for one real take through the command
-on AbletonOSC as published.
+on AbletonOSC as published. That take answers what the fake cannot:
+
+- Whether Live takes a playhead position past the song's length.
+- How Live answers the arrangement-clip questions for a group track. `start` asks
+  every track in the set, and stops without recording when one does not answer.
+- Whether a track that is told to disarm reads back disarmed.
+- Whether Monitor and the metronome end up as set.
 
 ## Logic
 
 Logic uses the same eight track names, the same channels and the same port rule. Its
-recipe is `docs/daw/logic.md`. Record is pressed by hand.
+recipe goes in `docs/daw/logic.md` (not written). Record is pressed by hand.

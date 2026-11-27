@@ -508,9 +508,10 @@ def start(client: Client, tracks: dict[str, str] | None = None,
             "Live's settings, under Link, Tempo & MIDI, turn Track on for that "
             "input. 'plume ableton check' lists the inputs Live has.")
 
-    # Record after everything already there.  Live will not take a position past the
-    # song's length, so aim just after the last clip and read it back: if the
-    # playhead is not where it must be, do not record at all.
+    # Record after everything already there.  Live is taken not to accept a position
+    # past the song's length (unverified against a real Live), so aim just after the
+    # last clip and read it back: if the playhead is not where it must be, do not
+    # record at all.
     length = _first(client.ask("/live/song/get/song_length"))
     end = _end_of_arrangement(client, len(names))
     if end is None or not isinstance(length, (int, float)):
@@ -542,7 +543,7 @@ def start(client: Client, tracks: dict[str, str] | None = None,
     routed = client.ask_tracks("/live/track/get/input_routing_type", order)
     routed_ch = client.ask_tracks("/live/track/get/input_routing_channel", order)
     armed = client.ask_tracks("/live/track/get/arm", order)
-    ready, not_ready = [], []
+    ready, not_ready, disarm = [], [], []
     for role in ROLES:
         if role not in found:
             continue
@@ -551,8 +552,23 @@ def start(client: Client, tracks: dict[str, str] | None = None,
               and routed_ch.get(i) == [channel_label(chans[role])]
               and bool(_first(armed.get(i))))
         (ready if ok else not_ready).append(tracks[role])
+        if not ok:
+            disarm.append(i)
         payload["tracks"].append({"part": role, "name": tracks[role], "index": i,
                                   "channel": chans[role], "armed": ok})
+    # A track that armed without its port and channel would record whatever input it
+    # kept.  Take the arm off again and read that back: a track plume says it is not
+    # recording on must not be armed when record goes on.
+    for i in disarm:
+        client.tell("/live/track/set/arm", i, 0)
+    still = client.ask_tracks("/live/track/get/arm", disarm)
+    stuck = [tracks[role] for role in ROLES if role in found and found[role] in disarm
+             and (found[role] not in still or _first(still[found[role]]))]
+    if stuck:
+        return refuse("Live did not confirm that " + ", ".join(stuck) + " is "
+                      "disarmed, and the track is not set to plume's port and channel, "
+                      "so it could record the wrong input. Next: 'plume ableton "
+                      "check' says what each track is missing.", not_disarmed=stuck)
     if not ready:
         return refuse("None of plume's tracks took the MIDI port and armed. Next: "
                       "'plume ableton check' says what each track is missing.")
@@ -572,7 +588,8 @@ def start(client: Client, tracks: dict[str, str] | None = None,
              + ", ".join(ready) + "."]
     if not_ready:
         lines.append("Not recording on " + ", ".join(not_ready) + ": the track did "
-                     "not take the MIDI port or did not arm.")
+                     "not take the MIDI port and its channel, or did not arm. It is "
+                     "disarmed.")
     if missing:
         lines.append(_missing_line(missing))
     lines.append("When the take ends, run 'plume ableton stop'.")

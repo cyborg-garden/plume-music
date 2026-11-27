@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from ableton_fake import (LOOPBACK, PROVEN, REAL_PORTS, REPLY_PORTS, FakeLive,
+from ableton_fake import (HELD, LOOPBACK, PROVEN, REAL_PORTS, REPLY_PORTS, FakeLive,
                           RealHostRefused, Track, free_port, guard, prove, unpack)
 
 from plume import cli, midiout, realtime
@@ -161,6 +161,42 @@ class TestTheHarnessRefusesARealHost:
         assert fake.port in PROVEN
         fake.close()
         assert fake.port not in PROVEN
+
+    def test_the_reply_port_is_never_free_while_the_fake_lives(self, live):
+        """Nothing else can take the port between the fake handing it out and the
+        client opening it, or between one client and the next."""
+        def taken() -> bool:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                try:
+                    s.bind((LOOPBACK, fake.reply_port))
+                except OSError:
+                    return True
+            return False
+
+        fake = live()
+        assert fake.reply_port != fake.port and taken()
+        for _ in range(2):                             # one client, then the next
+            with client_for(fake) as c:
+                assert taken() and c.ask("/live/song/get/track_names") == BAND
+            assert taken()
+        fake.close()
+        assert not taken()                             # the check above can fail
+        assert fake.reply_port not in REPLY_PORTS and fake.reply_port not in HELD
+
+    def test_a_closed_fakes_reply_port_cannot_be_opened(self, live):
+        fake = live()
+        fake.close()
+        with pytest.raises(RealHostRefused):
+            Client(fake.port, fake.reply_port).open()
+
+    def test_many_fakes_never_share_a_port(self):
+        fakes = [FakeLive(()) for _ in range(40)]
+        try:
+            ports = [p for f in fakes for p in (f.port, f.reply_port)]
+            assert len(set(ports)) == len(ports) and not set(ports) & REAL_PORTS
+        finally:
+            for f in fakes:
+                f.close()
 
 
 # ------------------------------------------------------------- OSC
@@ -362,6 +398,14 @@ def recorded_safely(fake) -> bool:
     return all(at >= fake.end for at in fake.recorded_from)
 
 
+def recorded_on_the_right_inputs(fake, port="plume") -> bool:
+    """Every track armed when a recording started is one of plume's, on plume's port
+    and its own channel."""
+    want = {DEFAULT_TRACKS[r]: (port, f"Ch. {n}") for r, n in ableton.channels().items()}
+    return all(want.get(name) == (routing, channel)
+               for armed in fake.recorded_on for name, routing, channel in armed)
+
+
 class TestStart:
     def test_an_empty_set_records_from_the_top(self, live):
         fake = live()
@@ -487,6 +531,63 @@ class TestStart:
         payload, human, code = run_start(fake)
         assert code == 0 and "Not recording on Plume Sub" in human
         assert "Plume Sub" not in human.splitlines()[0]
+        assert "Plume Sub" not in [name for name, _, _ in fake.recorded_on[0]]
+
+    def test_a_track_that_arms_without_its_channel_is_disarmed_and_named(self, live):
+        fake = live(wont_route=["Plume Bass"])
+        payload, human, code = run_start(fake)
+        bass = next(t for t in fake.tracks if t.name == "Plume Bass")
+        assert code == 0 and fake.is_playing and fake.record_mode
+        assert (bass.routing, bass.channel) == ("plume", "All Channels")
+        assert bass.arm is False                       # it armed, and was disarmed again
+        assert [1, 1] in fake.sent("/live/track/set/arm")
+        assert [1, 0] in fake.sent("/live/track/set/arm")
+        assert "Not recording on Plume Bass" in human and "disarmed" in human
+        assert "Plume Bass" not in human.splitlines()[0]
+        assert sorted(n for n, _, _ in fake.recorded_on[0]) == sorted(
+            n for n in BAND if n != "Plume Bass")
+        assert recorded_on_the_right_inputs(fake)
+        assert [t["armed"] for t in payload["tracks"] if t["name"] == "Plume Bass"] == [
+            False]
+
+    def test_a_track_that_stays_armed_on_the_wrong_input_means_no_recording(self, live):
+        fake = live(wont_route=["Plume Bass"], wont_disarm=["Plume Bass"])
+        payload, human, code = run_start(fake)
+        assert code == 1 and not payload["recording"]
+        assert payload["not_disarmed"] == ["Plume Bass"]
+        assert "Plume Bass is disarmed" in human and "not recording" in human
+        assert fake.recorded_from == [] and not fake.is_playing and not fake.record_mode
+
+    def test_no_answer_about_a_disarm_means_no_recording(self, live):
+        """The arm question is answered once, then not again: the disarm of the track
+        that kept the wrong channel cannot be confirmed."""
+        fake = live(wont_route=["Plume Bass"])
+        handle, asked = fake._handle, []
+
+        def once(address, v):
+            if address == "/live/track/get/arm":
+                asked.append(v[0])
+                if len(asked) > len(BAND):
+                    return None
+            return handle(address, v)
+
+        fake._handle = once
+        with client_for(fake, timeout=0.2) as c:
+            payload, human, code = ableton.start(c, sleep=no_sleep)
+        assert code == 1 and payload["not_disarmed"] == ["Plume Bass"]
+        assert fake.recorded_from == [] and not fake.is_playing
+
+    def test_the_right_inputs_check_has_teeth(self, live):
+        """The check fails for a Live that records with a track on the wrong input."""
+        fake = live(["Plume Bass"])
+        with client_for(fake) as c:
+            c.tell("/live/track/set/input_routing_type", 0, "plume")
+            c.tell("/live/track/set/arm", 0, 1)
+            c.tell("/live/song/set/record_mode", 1)
+            c.tell("/live/song/continue_playing")
+            assert c.ask("/live/song/get/is_playing") == [True]
+        assert fake.recorded_on == [[("Plume Bass", "plume", "All Channels")]]
+        assert not recorded_on_the_right_inputs(fake)
 
     def test_no_track_armed_means_no_recording(self, live):
         fake = live(wont_arm=BAND)
@@ -531,11 +632,15 @@ class TestStart:
                 kw["song_length"] = max(0.0, end + rng.choice([-40, -1, 0, 0.25, 2]))
             elif fault < 0.6:
                 kw["deaf"] = [rng.choice(knobs)]
+            elif fault < 0.8:
+                kw["wont_route"] = rng.sample(BAND, rng.randint(1, 3))
+                kw["wont_disarm"] = rng.sample(kw["wont_route"], rng.randint(0, 1))
             fake = live(tracks, **kw)
             with client_for(fake, timeout=0.15) as c:
                 payload, _, code = ableton.start(c, sleep=no_sleep)
             outcomes[code] += 1
             assert recorded_safely(fake), (tracks, kw)
+            assert recorded_on_the_right_inputs(fake), (tracks, kw)
             assert payload["recording"] == bool(fake.recorded_from) == (code == 0)
             if code:
                 assert not fake.is_playing and not fake.record_mode

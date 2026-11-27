@@ -9,6 +9,10 @@ its transport and could record into someone's set.  So:
   one send and its one bind).  A send goes out only to a port in :data:`PROVEN`; a
   bind is allowed only on a reply port this harness handed out.  Anything else
   raises :class:`RealHostRefused` before a byte leaves.
+- A fake holds its reply port from the moment it exists until it is closed, so no
+  other program can take the port in between.  The guard lends that held socket to
+  the one client that opens the port; a second client meets a port that is truly
+  taken.
 - A port gets into :data:`PROVEN` only through :func:`prove`, which shows the thing
   on that port is the :class:`FakeLive` in this process: its socket is ours, open and
   bound there, nothing else can bind the port, the port is not one AbletonOSC uses,
@@ -38,6 +42,10 @@ REAL_PORTS = frozenset({ableton.OSC_PORT, ableton.REPLY_PORT})
 PROVEN: set[int] = set()
 #: Reply ports this harness handed out.
 REPLY_PORTS: set[int] = set()
+#: The socket each open fake holds its reply port with, by port.
+HELD: dict[int, socket.socket] = {}
+#: The copy of that socket lent to a client, by port.  It is out while it is open.
+LENT: dict[int, socket.socket] = {}
 
 PROVE = "/plume-fake/prove"
 PROOF = "/plume-fake/proof"
@@ -124,7 +132,8 @@ class FakeLive:
 
     def __init__(self, tracks=(), *, silent=False, song_length=None, port="plume",
                  port_after=0, stuck_playhead=False, deaf=(), wont_arm=(),
-                 playing=False, wont_record=False, playhead_lands=0.0):
+                 wont_route=(), wont_disarm=(), playing=False, wont_record=False,
+                 playhead_lands=0.0):
         self.tracks = [t if isinstance(t, Track) else Track(t) for t in tracks]
         self.silent = silent
         self.port_name = port
@@ -134,6 +143,10 @@ class FakeLive:
         #: Addresses this Live never answers.
         self.deaf = set(deaf)
         self.wont_arm = set(wont_arm)
+        #: Tracks that take the port but keep "All Channels" whatever they are told.
+        self.wont_route = set(wont_route)
+        #: Tracks that arm and then stay armed whatever they are told.
+        self.wont_disarm = set(wont_disarm)
         self.wont_record = wont_record
         #: The playhead lands this many beats from where it was put.
         self.playhead_lands = playhead_lands
@@ -144,16 +157,25 @@ class FakeLive:
         self.metronome = True
         #: The beat each recording started on.
         self.recorded_from: list[float] = []
+        #: The tracks that were armed when each recording started, with the input
+        #: each one had: (name, port, channel).
+        self.recorded_on: list[list[tuple[str, str, str]]] = []
         #: Every message received, in order: (address, values).
         self.log: list[tuple[str, list]] = []
         self._looks = 0
         self._secret = secrets.token_bytes(16)
-        self.reply_port = free_port()
-        REPLY_PORTS.add(self.reply_port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((LOOPBACK, 0))
         self.sock.settimeout(0.05)
         self.port = self.sock.getsockname()[1]
+        # The reply port is bound while the fake's own port is held, so the two
+        # differ, and it stays bound until close(), so nothing else can take it.
+        self._reply_hold = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._reply_hold.bind((LOOPBACK, 0))
+        self.reply_port = self._reply_hold.getsockname()[1]
+        assert self.reply_port != self.port and self.reply_port not in REAL_PORTS
+        REPLY_PORTS.add(self.reply_port)
+        HELD[self.reply_port] = self._reply_hold
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -208,6 +230,11 @@ class FakeLive:
         self.thread.join(timeout=2)
         PROVEN.discard(self.port)
         self.sock.close()
+        if HELD.get(self.reply_port) is self._reply_hold:
+            del HELD[self.reply_port]
+            LENT.pop(self.reply_port, None)
+            REPLY_PORTS.discard(self.reply_port)
+        self._reply_hold.close()
 
     # -- the wire
 
@@ -270,6 +297,8 @@ class FakeLive:
             self.is_playing = True
             if self.record_mode:
                 self.recorded_from.append(self.song_time)
+                self.recorded_on.append([(t.name, t.routing, t.channel)
+                                         for t in self.tracks if t.arm])
             return None
         if address == "/live/song/stop_playing":
             self.is_playing = False
@@ -299,16 +328,18 @@ class FakeLive:
                     t.routing, t.channel = rest[0], "All Channels"
                 return None
             if what == "set/input_routing_channel":
-                if t.routing == self.port_name and rest[0] in [f"Ch. {n}" for n in
-                                                               range(1, 17)]:
+                if (t.routing == self.port_name and t.name not in self.wont_route
+                        and rest[0] in [f"Ch. {n}" for n in range(1, 17)]):
                     t.channel = rest[0]
                 return None
             if what == "set/current_monitoring_state":
                 t.monitoring = rest[0]
                 return None
             if what == "set/arm":
-                if t.name not in self.wont_arm:
-                    t.arm = bool(rest[0])
+                if rest[0] and t.name not in self.wont_arm:
+                    t.arm = True
+                elif not rest[0] and t.name not in self.wont_disarm:
+                    t.arm = False
                 return None
         raise LookupError(f"Unknown OSC address: {address}")
 
@@ -367,7 +398,15 @@ def guard(monkeypatch) -> dict:
             seen["refused"] += 1
             raise RealHostRefused(f"a test tried to bind port {port}, which this "
                                   "harness did not hand out")
-        return real_bind(port)
+        held, lent = HELD.get(port), LENT.get(port)
+        if held is None or (lent is not None and lent.fileno() != -1):
+            # Not held by an open fake, or already lent: plume's own bind runs, and
+            # fails as it would when another program has the port.
+            return real_bind(port)
+        if held.getsockname() != (LOOPBACK, port):
+            raise RealHostRefused(f"the socket held for port {port} is not bound there")
+        LENT[port] = held.dup()       # the same bound socket: the port is never free
+        return LENT[port]
 
     monkeypatch.setattr(ableton, "_send", send)
     monkeypatch.setattr(ableton, "_bind", bind)

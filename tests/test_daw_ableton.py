@@ -531,14 +531,15 @@ class TestStart:
         ({"loop": (60.0, 8.0)}, "the arrangement loop is on"),
         ({"punch_in": True}, "punch in is on"),
         ({"punch_out": True}, "punch out is on"),
-        ({"loop": (0.0, 256.0), "punch_in": True}, "the arrangement loop and punch in"),
+        ({"loop": (0.0, 256.0), "punch_in": True}, "the arrangement loop and punch in are on"),
     ])
     def test_a_loop_or_punch_that_is_on_means_no_recording(self, live, kw, said):
         """A loop over the last clip sends the playhead back over it mid-take."""
         fake = live([Track("Plume Bass", [(0, 64)]), "Plume Drums"], **kw)
         payload, human, code = run_start(fake)
         assert code == 1 and not payload["recording"] and said in human
-        assert "turn it off" in human and payload["held_on"]
+        assert ("turn them off" if len(payload["held_on"]) > 1 else "turn it off") in human
+        assert payload["held_on"]
         assert fake.recorded_from == [] and fake.changes == []    # the set is untouched
         assert fake.loop == kw.get("loop") and fake.punch_in == kw.get("punch_in", False)
 

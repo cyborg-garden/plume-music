@@ -163,6 +163,9 @@ AbletonOSC source, read at commit `0ca6821`.
 | `/live/song/set/record_mode` | start, stop | `abletonosc/song.py` |
 | `/live/song/get/metronome` | start | `abletonosc/song.py` |
 | `/live/song/set/metronome` | start | `abletonosc/song.py` |
+| `/live/song/get/loop` | start | `abletonosc/song.py` |
+| `/live/song/get/punch_in` | start | `abletonosc/song.py` |
+| `/live/song/get/punch_out` | start | `abletonosc/song.py` |
 | `/live/song/continue_playing` | start | `abletonosc/song.py` |
 | `/live/song/stop_playing` | start, stop | `abletonosc/song.py` |
 | `/live/track/get/has_midi_input` | check | `abletonosc/track.py` |
@@ -297,8 +300,8 @@ the take's tempo; `band.mid` in the take's folder carries it.
 
 ## Tests
 
-The tests run against a fake Live in `tests/ableton_fake.py`, which ships with the
-command. No test reaches a real one.
+The tests run against a fake Live in `tests/ableton_fake.py`, beside the
+tests. No test reaches a real one.
 
 - Plume's code sends from one function and binds in one function. The tests replace
   both with a guard.

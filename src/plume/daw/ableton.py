@@ -535,9 +535,12 @@ def start(client: Client, tracks: dict[str, str] | None = None,
     if on:
         what = {"loop": "the arrangement loop", "punch_in": "punch in",
                 "punch_out": "punch out"}
-        return refuse("In Live, " + " and ".join(what[n] for n in on) + " is on. "
-                      "With it on, recording can go back over earlier clips. Next: "
-                      "turn it off in Live's transport bar, then run this again.",
+        many = len(on) > 1
+        return refuse("In Live, " + " and ".join(what[n] for n in on)
+                      + (" are on. With them on" if many else " is on. With it on")
+                      + ", recording can go back over earlier clips. Next: turn "
+                      + ("them" if many else "it") + " off in Live's transport bar, "
+                      "then run this again.",
                       held_on=on)
 
     # Record after everything already there.  Live is taken not to accept a position

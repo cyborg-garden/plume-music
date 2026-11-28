@@ -1,0 +1,14 @@
+# The bundler, pinned, for the release build (.github/workflows/release.yml).
+#
+# Use with the library pins:
+#   python -m pip install --only-binary :all: -c packaging/constraints.txt -r packaging/build-requirements.txt
+#
+# These are the versions that built and ran a frozen Plume on macOS, Windows and
+# Linux with Python 3.12.  packaging and setuptools come pinned from constraints.txt
+# or are left to the installer: the bundler only needs a recent one.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+altgraph==0.17.5
+macholib==1.16.4 ; sys_platform == "darwin"
+pefile==2024.8.26 ; sys_platform == "win32"
+pywin32-ctypes==0.2.3 ; sys_platform == "win32"

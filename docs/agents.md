@@ -18,10 +18,12 @@ You can steer a plume take that a person has started. Rules:
   to in this conversation. A take makes real sound in the room.
 - Find the take: `plume sessions --json`. Each session has "socket" and
   "record_dir". No sessions means nothing is playing. Say so and stop.
-- Steer: `plume cue "busier" --json`. Words that work: busier, sparser, faster,
+- Steer: `plume cue "busier" --json`. Main words: busier, sparser, faster,
   slower, half time, double time, ritard, next section, previous section,
   go to the chorus, louder, quieter, darker, brighter, warmer, wet, dry,
-  take it out. A cue lands at the next phrase unless you add --at.
+  take it out. Common synonyms work too, and "too X" does the opposite of X.
+  The "parsed" field of the --json reply says how plume read your words.
+  A cue lands at the next phrase unless you add --at.
 - The reply means the take queued the cue, not that the music changed. To see what
   happened, read <record_dir>/decisions.ndjson: a row with form.applied_cue
   set is where a cue landed, form.dropped_cue is one that ran out of time.
@@ -35,7 +37,10 @@ You can steer a plume take that a person has started. Rules:
 ## Cue words
 
 `plume cue "..."` sends a few words to the running take. They are read by a fixed
-set of rules, not a language model, so the words below are the whole list.
+set of rules, not a language model. The table lists the main words. Common
+synonyms work too, such as `speed up`, `halftime`, `more reverb`, `kill the reverb`,
+`shinier`, `give me room`, `more`, `less`, `chill` and `bring it home`. The full lists
+are in `src/plume/mind.py`.
 
 | Words | What the band does |
 |---|---|
@@ -48,8 +53,18 @@ set of rules, not a language model, so the words below are the whole list.
 | `darker`, `brighter`, `warmer`, `wet`, `dry` | Tilts the top end or the reverb, over about a second |
 | `take it out`, `wrap it up`, `last chorus`, `stop` | Ends the tune |
 
+`too X` asks for the opposite of X: `too busy` thins the band out, `too dark` makes
+it brighter, `too fast` slows it down.
+
 A style name such as `jazz` is understood but changes nothing: the style is set when
-the take starts. Any other words are logged as not understood, and nothing changes.
+the take starts. Words plume can't read at all are logged as not understood, and
+nothing changes.
+
+To check how a phrase was read, look at `parsed` in the reply of
+`plume cue "..." --json`. Its `kind` is `unknown` when plume did not understand the
+words. To check a phrase with no take running, run
+`python -c "from plume.mind import parse_cue; print(parse_cue('too busy'))"`, which
+prints `{'kind': 'texture', 'value': 'sparser', 'text': 'too busy'}`.
 
 Loop cues, such as `make a loop of this` and `list loops`, go to the looper and are
 answered at once. See "Making a loop" in [PLAYING.md](PLAYING.md). With Hear me on,
@@ -80,7 +95,7 @@ example the paths are shortened.
       "kind": "lead",
       "max_minutes": 60.0,
       "pid": 31958,
-      "record_dir": "takes/2026-11-29-lofi",
+      "record_dir": "takes",
       "remaining_s": 3598.0,
       "role": "lead",
       "session": null,
@@ -137,7 +152,7 @@ This snippet lists where each cue landed:
 ```python
 import json, sys
 
-for line in open(f"{sys.argv[1]}/decisions.ndjson"):
+for line in open(f"{sys.argv[1]}/decisions.ndjson", encoding="utf-8"):
     row = json.loads(line)
     form = row.get("form") or {}
     if form.get("applied_cue"):
@@ -167,15 +182,26 @@ stop it:   plume stop --pid 31958
 $ plume cue "busier"
 cued 'busier' (texture) for next-phrase at bar 12 — 1 queued
 
-$ plume cue "go to the chorus" --at next-section
-cued 'go to the chorus' (section) for next-section at bar 12 — 2 queued
-
 $ plume cue "play it like a whale"
-cued 'play it like a whale' (unknown) for next-phrase at bar 12 — 3 queued
+cued 'play it like a whale' (unknown) for next-phrase at bar 12 — 2 queued
+
+$ plume cue "go to the chorus" --at next-section
+cued 'go to the chorus' (section) for next-section at bar 12 — 3 queued
 ```
 
-`queued` means the take holds the cue. The decision log says what happened next. In
-a simulated take of the same three cues (`plume simlead` with `--cue`), the rows say:
+`queued` means the take holds the cue. The decision log says what happened next.
+`plume simlead` runs a take offline with no sound, and this command sends the same
+three cues at 8, 12 and 16 seconds:
+
+```bash
+plume simlead --prompt "lofi in F major at 90 bpm" --bars 24 \
+  --cue "8:busier" --cue "12:play it like a whale" \
+  --cue "16:go to the chorus@next-section" \
+  --out takes/sim/solo.wav
+```
+
+It writes the decision rows next to the wav, as `takes/sim/solo.ndjson`. The rows
+with a cue say:
 
 ```text
 bar 4   applied busier                 cue 'busier' (texture:busier): understood
@@ -183,27 +209,21 @@ bar 8   applied play it like a whale   cue 'play it like a whale': not understoo
 bar 16  applied go to the chorus       overridden by cue 'go to the chorus' (section:chorus)
 ```
 
-and `plume.story` tells the same take as:
+Given those rows and the three cue rows, `plume.story` tells the same take as:
 
 ```text
 The band started, at 90 bpm.
 Another terminal asked for busier.
 Busier, from bar 4.
-Another terminal asked for go to the chorus.
 Another terminal sent a cue I did not understand.
+Another terminal asked for go to the chorus.
 Go to the chorus, from bar 16.
+No ending record. plume was killed or the machine stopped. The recording holds what reached the disk. 1:01 in all.
 ```
+
+A simulated take writes no `ending.json`, so the last line says there is none.
 
 `busier` waited for the next phrase. `go to the chorus` waited for the next section.
-
-To try cues with no sound at all, `plume simlead` runs a take offline and writes its
-decision log:
-
-```bash
-plume simlead --prompt "lofi in F major at 90 bpm" --bars 24 \
-  --cue "8:busier" --cue "16:go to the chorus@next-section" \
-  --out takes/sim/solo.wav
-```
 
 ## Starting a take
 
@@ -213,6 +233,9 @@ unless `PLUME_ALLOW_AUDIO=1` is set, so an agent can't start one by accident.
 ```bash
 PLUME_ALLOW_AUDIO=1 plume lead --tap-start "lofi in F major" --record takes/ &
 ```
+
+This line and the paste block use POSIX shell syntax. In PowerShell, set the
+variable first with `$env:PLUME_ALLOW_AUDIO = "1"`, then run the command.
 
 A live take plays out loud in whatever room the machine is in. To check its own work,
 an agent runs the tests, which use the fake audio device in `tests/conftest.py`.
@@ -255,6 +278,35 @@ options:
                         live.sock)
   --source {cli,gui,voice}
                         who is asking, for the take's cues.ndjson (default: cli)
+
+Send one cue to a running 'plume lead' / 'plume jam --role lead' session over
+a local socket ($PLUME_SOCKET, else <tmpdir>/plume-live.sock; --socket
+overrides). On Windows, which has no unix sockets, that path is a private file
+naming a loopback port and a secret instead; nothing else changes. The session queues it and applies it at --at; it lands in the
+decision log with its effect.
+
+  plume cue "darker"
+  plume cue "go to the chorus" --at next-section
+  plume cue "take it out" --at now
+
+Cue kinds are rule-parsed: energy / section / texture / tempo / end / style,
+plus "unknown" for text we did not understand (applied as an explicit no-op
+and logged as such — guessing would change the music for no traceable
+reason). --json reports the parse alongside the session's reply.
+
+A cue asking for a loop goes to the looper instead, which answers at once, and
+refuses by name what it cannot follow. See docs/PLAYING.md, "Making a loop":
+
+  plume cue "make a loop of this"
+  plume cue "make a 4 bar loop called bass"
+  plume cue "that's the loop"
+  plume cue "mute the bass loop"
+  plume cue "stop the loop"
+  plume cue "swap the bass loop for the keys loop"
+  plume cue "drop the bass loop"
+  plume cue "list loops"
+
+With nothing listening this errors cleanly and changes nothing.
 ```
 
 ### plume sessions

@@ -238,6 +238,11 @@ def _ending(rec: Path) -> dict:
     return json.loads((rec / "ending.json").read_text())
 
 
+# A short cap, so a broken watch fails in seconds on the cap reason instead of
+# hanging the run. The parent is gone after about a second, well inside it.
+SHORT_CAP_MIN = 0.25
+
+
 @pytest.mark.usefixtures("fake_device_consent")
 def test_lead_ends_with_its_parent(material, parent_that_dies, tmp_path):
     rec = tmp_path / "rec"
@@ -245,8 +250,8 @@ def test_lead_ends_with_its_parent(material, parent_that_dies, tmp_path):
     with patched_module("sounddevice", fake_audio(material["human"], rate_x=12.0)):
         realtime.lead(session=material["session"], seed=0, role=roles_mod.RoleParams(role="lead"),
                       record_dir=str(rec), socket_path=_short_sock("lead"), status=False,
-                      max_minutes=0)
-    assert time.monotonic() - t0 < 60.0
+                      max_minutes=SHORT_CAP_MIN)
+    assert time.monotonic() - t0 < SHORT_CAP_MIN * 60.0
     assert parent_that_dies[0] is not None, "the take never watched its parent"
     assert _ending(rec)["reason"] == realtime.END_PARENT_GONE
 
@@ -256,6 +261,6 @@ def test_jam_ends_with_its_parent(material, parent_that_dies, tmp_path):
     rec = tmp_path / "rec"
     with patched_module("sounddevice", fake_audio(material["human"], rate_x=12.0)):
         realtime.jam(style="lofi", seed=0, params=mind_mod.MindParams(), record_dir=str(rec),
-                     socket_path=_short_sock("jam"), max_minutes=0)
+                     socket_path=_short_sock("jam"), max_minutes=SHORT_CAP_MIN)
     assert parent_that_dies[0] is not None, "the take never watched its parent"
     assert _ending(rec)["reason"] == realtime.END_PARENT_GONE

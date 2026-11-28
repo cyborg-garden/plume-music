@@ -254,6 +254,9 @@ def check_parent_gone(ctx) -> dict:
     take_pid = None
     try:
         _wait_for(ready, parent, "the parent", log)
+        began = time.monotonic()
+        while not pidfile.is_file() and time.monotonic() - began < PARENT_GONE_S:
+            time.sleep(0.02)
         take_pid = int(pidfile.read_text(encoding="utf-8"))
         parent.kill()                       # a crash: no signal it can catch, no goodbye
         parent.wait(timeout=10)
@@ -400,7 +403,9 @@ def _child(mode: str, args: list[str]) -> int:
         ready, marker, pidfile = (Path(a) for a in args)
         take = _start(_child_argv("watched", str(ready), str(marker)), pidfile.with_name("watched.log"),
                       env=dict(os.environ))
-        pidfile.write_text(str(take.pid), encoding="utf-8")
+        part = pidfile.with_name(pidfile.name + ".part")
+        part.write_text(str(take.pid), encoding="utf-8")
+        os.replace(part, pidfile)           # whole or absent: the check never reads half a pid
         take.wait(timeout=READY_S)          # killed long before this, by the check
         return 0
     print(f"selfcheck: unknown child mode {mode!r}", file=sys.stderr)

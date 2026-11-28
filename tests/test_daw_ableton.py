@@ -251,6 +251,12 @@ class TestNamesAndChannels:
         assert tracks["bass"] == "My Bass" and tracks["drums"] == "Kit"
         assert tracks["keys"] == "Plume Keys"
 
+    @pytest.mark.parametrize("pairs", [['keys=Plume Bass'],
+                                       ['bass=Shared', 'lead=Shared']])
+    def test_two_parts_on_one_track_are_refused(self, pairs):
+        with pytest.raises(ableton.AbletonError, match="track of its own"):
+            ableton.parse_tracks(pairs)
+
     @pytest.mark.parametrize("bad", ["bass", "tuba=Low", "bass=", "=x"])
     def test_a_bad_rename_says_what_it_takes(self, bad):
         with pytest.raises(ableton.AbletonError, match="PART=NAME"):
@@ -433,6 +439,23 @@ class TestStart:
         guitar = fake.tracks[0]
         assert (guitar.routing, guitar.arm) == ("All Ins", False)   # not plume's: untouched
         assert fake.metronome is False
+
+    def test_a_metronome_left_off_is_said(self, live):
+        fake = live()
+        payload, human, code = run_start(fake)
+        assert code == 0 and fake.metronome is False and payload["metronome_was_on"]
+        assert "metronome is off for the take and stays off" in human
+
+    def test_a_metronome_already_off_is_not_mentioned(self, live):
+        fake = live()
+        fake.metronome = False
+        payload, human, code = run_start(fake)
+        assert code == 0 and "metronome" not in human
+
+    def test_a_take_that_does_not_record_puts_the_metronome_back(self, live):
+        fake = live(wont_record=True)
+        _, _, code = run_start(fake)
+        assert code == 1 and fake.metronome is True
 
     def test_tempo_is_never_set(self, live):
         fake = live()
@@ -739,6 +762,14 @@ class TestCli:
         assert main(fake, "check") == 0
         assert main(fake, "stop") == 0
         assert "recording stopped" in capsys.readouterr().out
+
+    def test_the_cli_refuses_two_parts_on_one_track_before_sending(
+            self, live, capsys, someone_said_yes):
+        fake = live()
+        assert main(fake, "start", "--track", "keys=Plume Bass") != 0
+        captured = capsys.readouterr()
+        assert "track of its own" in captured.err + captured.out
+        assert fake.live_messages == [] and fake.recorded_from == []
 
     def test_start_then_stop(self, live, capsys, someone_said_yes):
         fake = live(["Guitar", "Kit", "Plume Bass"])

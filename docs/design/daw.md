@@ -30,7 +30,7 @@ Plume finds a track by its exact name. Case matters. A set can hold any other tr
 as well; Plume leaves them alone.
 
 A name can change per part: `plume ableton check --track bass="My Bass"`. The flag
-repeats.
+repeats. Each part needs a track of its own, so two parts with one name are refused.
 
 A set does not need all eight. A part with no track is sent but not recorded.
 
@@ -161,6 +161,7 @@ AbletonOSC source, read at commit `0ca6821`.
 | `/live/song/set/current_song_time` | start | `abletonosc/song.py` |
 | `/live/song/get/record_mode` | start | `abletonosc/song.py` |
 | `/live/song/set/record_mode` | start, stop | `abletonosc/song.py` |
+| `/live/song/get/metronome` | start | `abletonosc/song.py` |
 | `/live/song/set/metronome` | start | `abletonosc/song.py` |
 | `/live/song/continue_playing` | start | `abletonosc/song.py` |
 | `/live/song/stop_playing` | start, stop | `abletonosc/song.py` |
@@ -259,7 +260,8 @@ message, exit 1, and nothing recording.
    the port, the channel and the arm state back.
 8. Disarm each track that did not take all three, and read that back. A track that
    still reads armed ends the command.
-9. Turn the metronome off, turn record on, and start the transport.
+9. Read the metronome, turn it off, turn record on, and start the transport. When
+   the metronome was on, `start` says it stays off after the take.
 10. Read back that Live is playing and recording. If not, stop it again.
 
 **The rule that does not bend.** Live records only when the playhead reads back after

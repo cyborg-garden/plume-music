@@ -287,6 +287,8 @@ class FakeLive:
                 self.song_time = (min(float(v[0]), float(self.song_length))
                                   + self.playhead_lands)
             return None
+        if address == "/live/song/get/metronome":
+            return [self.metronome]
         if address == "/live/song/set/metronome":
             self.metronome = bool(v[0])
             return None

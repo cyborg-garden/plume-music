@@ -98,6 +98,16 @@ def parse_tracks(pairs) -> dict[str, str]:
             raise AbletonError(f"--track takes PART=NAME, where PART is one of "
                                f"{', '.join(ROLES)}; got '{pair}'")
         tracks[role] = name
+    # One Live track takes one input channel.  Two parts on one track would route it
+    # twice: the last channel wins, the other part fails its read-back and the shared
+    # track is disarmed.
+    seen: dict[str, str] = {}
+    for role in ROLES:
+        other = seen.setdefault(tracks[role], role)
+        if other != role:
+            raise AbletonError(f"--track gives '{tracks[role]}' to both {other} and "
+                               f"{role}. Each part needs a track of its own; rename "
+                               "one of them with --track PART=NAME.")
     return tracks
 
 
@@ -573,6 +583,9 @@ def start(client: Client, tracks: dict[str, str] | None = None,
         return refuse("None of plume's tracks took the MIDI port and armed. Next: "
                       "'plume ableton check' says what each track is missing.")
 
+    # The metronome is off for the take.  Live keeps that setting after the take, so
+    # say so when it was on (or when Live did not say).
+    click = _first(client.ask("/live/song/get/metronome"))
     client.tell("/live/song/set/metronome", 0)
     client.tell("/live/song/set/record_mode", 1)
     client.tell("/live/song/continue_playing")
@@ -581,9 +594,11 @@ def start(client: Client, tracks: dict[str, str] | None = None,
     if not rolling or not recording:
         client.tell("/live/song/stop_playing")
         client.tell("/live/song/set/record_mode", 0)
+        if click:
+            client.tell("/live/song/set/metronome", 1)
         return refuse("Live did not confirm that it is recording, so plume stopped it.")
 
-    payload.update(recording=True, beat=at)
+    payload.update(recording=True, beat=at, metronome_was_on=click)
     lines = [f"Ableton: recording the take from beat {at:.0f} on "
              + ", ".join(ready) + "."]
     if not_ready:
@@ -592,6 +607,9 @@ def start(client: Client, tracks: dict[str, str] | None = None,
                      "disarmed.")
     if missing:
         lines.append(_missing_line(missing))
+    if click or click is None:
+        lines.append("Live's metronome is off for the take and stays off after it. "
+                     "Turn it back on in Live when you want it.")
     lines.append("When the take ends, run 'plume ableton stop'.")
     return payload, "\n".join(lines), 0
 

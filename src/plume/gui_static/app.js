@@ -115,12 +115,14 @@ async function reopen() {
   try {
     const r = await fetch('/api/reopen', { method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    answer = { ok: r.ok };
+    answer = { ok: r.ok, status: r.status };
   } catch (e) { answer = null; }
   const opened = !!(answer && answer.ok);
-  $('problem-note').textContent = reopenWords(opened);
+  // 404: this Plume has no browser to open a tab in, so the button could never work.
+  const canOpen = !(answer && answer.status === 404);
+  $('problem-note').textContent = reopenWords(opened, canOpen);
   $('problem-note').hidden = false;
-  $('problem-reopen').hidden = opened;
+  $('problem-reopen').hidden = opened || !canOpen;
   $('problem-reopen').disabled = false;
 }
 

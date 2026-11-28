@@ -1531,6 +1531,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"quitting": True, "stopped": stopped})
             self.gui.quit()
             return
+        if not self.gui.can_reopen:
+            # Not a refusal to try again: this bridge has no browser to open a tab in.
+            raise _Refused(404, "not found")
         if not self.gui.reopen():
             raise _Refused(409, "Plume could not open a new tab.")
         self._json({"opened": True})
@@ -1973,6 +1976,11 @@ class GuiServer:
     def quit(self) -> None:
         if self._on_quit is not None:
             self._on_quit()
+
+    @property
+    def can_reopen(self) -> bool:
+        """Whether this bridge can open a tab at all: not one started with ``--no-open``."""
+        return self._opener is not None
 
     def reopen(self) -> bool:
         """Open a fresh tab of this page in the default browser.  False if it could not."""

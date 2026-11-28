@@ -9,21 +9,26 @@ owning the main thread's signals: a native window may need that thread later.
   page instead of starting another bridge.  ``app.json`` beside the bridge's state file
   says which process holds that place, and is created with ``O_EXCL`` so only one can.
 - Each launch first clears what bridges that died left behind: their state files, a
-  stale ``app.json``, and the records of live sessions whose process has gone.
+  stale ``app.json``, the records of live sessions whose process has gone, and any take
+  still playing for a bridge that died.  Each take a bridge starts is written down with
+  that bridge's pid (:data:`plume.guitake.TAKES_RUNNING`), so the take can be found.
 
 Opens no audio device, and starts nothing until a person clicks Start.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import secrets
 import signal
 import stat
+import sys
 import threading
 import time
 from pathlib import Path
 
-from . import gui, oscompat
+from . import gui, guitake, oscompat
 
 APP_STATE = "app.json"
 #: How long a second launch waits for the first to answer before it calls it stale.
@@ -64,23 +69,48 @@ def _read_holder(path: Path) -> tuple[int, int] | None:
 
 
 def _claim(path: Path) -> bool:
-    """Take the app's place, if no one holds it.  Only one process can."""
+    """Take the app's place, if no one holds it.  Only one process can.
+
+    The claim is written whole to a file of its own, then linked in at ``app.json``, which
+    fails if the name is taken.  So no reader ever finds ``app.json`` empty or half
+    written.  Where a file system cannot link, an exclusive create is the fallback, and a
+    reader treats a young file it cannot read as an app that is still starting.
+    """
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     oscompat.chmod_private(path.parent, 0o700)
+    data = json.dumps({"pid": os.getpid(), "port": 0}).encode()
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = oscompat.open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        try:
+            oscompat.fchmod_private(fd, 0o600)
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        try:
+            os.link(tmp, path)
+            return True
+        except FileExistsError:
+            return False
+        except (OSError, NotImplementedError, AttributeError):
+            pass                         # no hard links here
+    finally:
+        _unlink(tmp)
     try:
         fd = oscompat.open_private(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         return False
     try:
         oscompat.fchmod_private(fd, 0o600)
-        os.write(fd, json.dumps({"pid": os.getpid(), "port": 0}).encode())
+        os.write(fd, data)
     finally:
         os.close(fd)
     return True
 
 
 def _say_port(path: Path, port: int) -> None:
-    gui._write_state({"pid": os.getpid(), "port": int(port)}, path)
+    """The port, once the bridge is up.  Moved into place whole, never rewritten in place."""
+    guitake.write_private_atomic(path, {"pid": os.getpid(), "port": int(port)})
 
 
 def _release(path: Path) -> None:
@@ -107,23 +137,50 @@ def _link_to(pid: int, port: int) -> str | None:
     return f"http://127.0.0.1:{port}/auth?token={gui._mint(state[0])}"
 
 
-def _find_running(path: Path, *, wait: float, clock=time.monotonic, sleep=time.sleep):
-    """``("link", url)`` to the app that holds the place, or ``("stale", holder)``.
+def _file_mark(path: Path):
+    """Which file is at ``path`` now, so the one judged stale is the one removed."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns
 
-    An app that is still starting gets ``wait`` seconds to answer.  One whose process has
-    gone, or that never answers, is stale.  ``holder`` is what ``app.json`` said, or None.
+
+def _find_running(path: Path, *, wait: float, unreadable_age: float = UNREADABLE_STALE_S,
+                  clock=time.monotonic, sleep=time.sleep):
+    """``("link", url)`` to the app that holds the place, ``("gone", None)`` if no file is
+    there any more, or ``("stale", holder)``.
+
+    An app that is still starting gets ``wait`` seconds to answer.  A file that cannot be
+    read may be one being written, so it is still starting too, unless it is older than
+    ``unreadable_age``.  One whose process has gone, or that never answers, is stale.
+    ``holder`` is what ``app.json`` said, or ``("unreadable", mark)`` for a file that could
+    not be read.
     """
     until = clock() + wait
     while True:
         held = _read_holder(path)
         if held is None:
-            return "stale", None
+            mark = _file_mark(path)
+            if mark is None:
+                return "gone", None
+            if _is_old(path, unreadable_age) or clock() >= until:
+                return "stale", ("unreadable", mark)
+            sleep(_POLL_S)
+            continue
         url = _link_to(*held)
         if url is not None:
             return "link", url
         if not oscompat.pid_alive(held[0]) or clock() >= until:
             return "stale", held
         sleep(_POLL_S)
+
+
+def _still(path: Path, holder) -> bool:
+    """Whether ``app.json`` still says what was judged stale."""
+    if holder and holder[0] == "unreadable":
+        return _read_holder(path) is None and _file_mark(path) == holder[1]
+    return _read_holder(path) == holder
 
 
 def claim_or_find(path: Path | None = None, *, wait: float = FIND_WAIT_S, attempts: int = 3,
@@ -138,7 +195,7 @@ def claim_or_find(path: Path | None = None, *, wait: float = FIND_WAIT_S, attemp
             return what
         # Stale.  Removed only if it still says what was judged stale: a launch that
         # cleared it first may already hold the place again.
-        if _read_holder(path) == what:
+        if found == "stale" and _still(path, what):
             _unlink(path)
     raise AppError("Plume could not open: another copy of it is not answering. "
                    "Restart the computer, then open Plume again.")
@@ -161,6 +218,79 @@ def _is_old(path: Path, age: float) -> bool:
         return False
 
 
+def _take_log() -> Path:
+    return gui.state_path().with_name("take.log")
+
+
+def reap_orphan_takes(*, sessions=None, stopper=None, background: bool = True,
+                      unreadable_age: float = UNREADABLE_STALE_S) -> list[int]:
+    """End each take still playing for a bridge that died.  The take pids asked to stop.
+
+    A take is its own session and outlives a bridge that crashes, so without this it
+    plays on to its time limit with no page to stop it.  Only a take that a live
+    session's record still names is stopped, by its folder or its pid: a pid alone may be
+    reused.  A take that was already asked to stop is ending, and is left to end, since a
+    second ask would cut its ending short.  The stop runs on a thread that is not a
+    daemon, so a launch that exits at once still finishes it.
+    """
+    from . import realtime  # noqa: PLC0415
+
+    sessions = (lambda: realtime.list_sessions(prune=True)) if sessions is None else sessions
+    stopper = realtime.stop_session if stopper is None else stopper
+    folder = guitake.takes_running_dir(_take_log())
+    try:
+        files = sorted(p for p in folder.glob("*.json") if p.stem.isdigit())
+    except OSError:
+        return []
+    asked = []
+    live = None
+    for path in files:
+        doc = guitake.read_take_owner(path)
+        if doc is None:
+            if _is_old(path, unreadable_age):
+                _unlink(path)
+            continue
+        if oscompat.pid_alive(doc["bridge"]):
+            continue                     # its bridge is still there to stop it
+        if live is None:
+            try:
+                live = list(sessions())
+            except Exception:  # noqa: BLE001 - tidying must never stop Plume opening
+                return asked
+        rec = next((r for r in live if r.pid == doc["pid"] or (
+            r.record_dir is not None and guitake._same_dir(r.record_dir, doc["folder"]))), None)
+        if rec is None:
+            # Not playing.  A take that is still starting has no record yet, so a young
+            # file whose take is alive is left for the next look.
+            if not oscompat.pid_alive(doc["pid"]) or _is_old(path, unreadable_age):
+                _unlink(path)
+            continue
+        if doc["stop_asked"]:
+            continue
+        if rec.pid != doc["pid"] and oscompat.pid_alive(doc["pid"]):
+            # A Windows venv launcher: the started pid leads the group, as the bridge does.
+            rec = dataclasses.replace(rec, pid=doc["pid"], own_group=True)
+        try:
+            guitake.write_private_atomic(path, {**doc, "stop_asked": True})
+        except OSError:
+            pass
+        asked.append(doc["pid"])
+
+        def stop(rec=rec, path=path):
+            try:
+                stopper(rec)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                _unlink(path)
+
+        if background:
+            threading.Thread(target=stop, name="plume-app-reap", daemon=False).start()
+        else:
+            stop()
+    return asked
+
+
 def reap_stale(*, unreadable_age: float = UNREADABLE_STALE_S) -> list[str]:
     """Remove what bridges that died left behind.  The names removed, for the tests.
 
@@ -168,7 +298,8 @@ def reap_stale(*, unreadable_age: float = UNREADABLE_STALE_S) -> list[str]:
     a running bridge, but they pile up, and ``app.json`` from a crash would make the next
     launch wait for an app that is not there.  A pid alone proves little, since it can be
     reused, so a live pid whose port does not answer is also gone.  Live sessions' records
-    are pruned the same way, by :func:`plume.realtime.list_sessions`.
+    are pruned the same way, by :func:`plume.realtime.list_sessions`, and a take still
+    playing for a bridge that died is ended by :func:`reap_orphan_takes`.
     """
     removed = []
     try:
@@ -187,6 +318,15 @@ def reap_stale(*, unreadable_age: float = UNREADABLE_STALE_S) -> list[str]:
         if stale:
             _unlink(path)
             removed.append(path.name)
+    for folder in (gui.state_path().parent, guitake.takes_running_dir(_take_log())):
+        try:
+            temps = sorted(folder.glob(".*.tmp"))
+        except OSError:
+            temps = []
+        for tmp in temps:                # a write that a crash cut off
+            if _is_old(tmp, unreadable_age):
+                _unlink(tmp)
+                removed.append(tmp.name)
     path = app_state_path()
     held = _read_holder(path)
     if (held is None and path.exists() and _is_old(path, unreadable_age)) or (
@@ -198,6 +338,10 @@ def reap_stale(*, unreadable_age: float = UNREADABLE_STALE_S) -> list[str]:
 
         realtime.list_sessions(prune=True)
     except Exception:  # noqa: BLE001 - tidying must never stop Plume opening
+        pass
+    try:
+        reap_orphan_takes(unreadable_age=unreadable_age)
+    except Exception:  # noqa: BLE001
         pass
     return removed
 
@@ -285,7 +429,8 @@ def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> 
     """Open Plume, or the Plume already open, and return once it has closed.
 
     ``wait`` replaces the wait for Quit, for tests: it is called with the running app.
-    ``write`` gets the one-time link when no browser opened it.
+    ``write`` gets the one-time link when no browser opened this app's page.  For a Plume
+    already open, a link no browser took is in the result as ``link``.
     """
     write = (lambda line: print(line, flush=True)) if write is None else write
     opener_ = gui.open_in_browser if opener is None else opener
@@ -297,9 +442,8 @@ def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> 
             opened = bool(opener_(url))
         except Exception:  # noqa: BLE001
             opened = False
-        if not opened:
-            write(f"Plume is already open. Open this link in your browser: {url}")
-        return {"already_open": True, "opened": opened}
+        return {"already_open": True, "opened": True} if opened else {
+            "already_open": True, "opened": False, "link": url}
     try:
         app = App(takes=takes, opener=opener_, **server_options).start()
     except BaseException:
@@ -326,15 +470,24 @@ def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> 
         finally:
             _release(path)
             for sig, handler in previous.items():
-                signal.signal(sig, handler)
+                if handler is None:
+                    continue             # not set from Python: there is nothing to put back
+                try:
+                    signal.signal(sig, handler)
+                except (ValueError, OSError, TypeError):
+                    pass
     return {"already_open": False, "take_stopped": bool(app.stopped)}
 
 
 def command(args):
     """``plume app``, for the CLI's table: ``(payload, words, exit code)``."""
-    doc = run(takes=args.takes)
+    # With --json, stdout is the result alone, so the link while it runs goes to stderr.
+    as_json = bool(getattr(args, "json", False))
+    write = (lambda line: print(line, file=sys.stderr, flush=True)) if as_json else None
+    doc = run(takes=args.takes, write=write)
     if doc["already_open"]:
-        words = "Plume is already open." if doc["opened"] else ""
+        words = ("Plume is already open." if doc["opened"]
+                 else f"Plume is already open. Open this link in your browser: {doc['link']}")
     elif doc["take_stopped"]:
         words = "Plume has closed."
     else:

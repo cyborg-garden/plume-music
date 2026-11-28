@@ -3489,3 +3489,13 @@ def test_a_fresh_tab_that_cannot_open_says_what_to_do_instead(tmp_path, docs):
         $('problem-reopen').click(); await page.settle();
         return $('problem-note').textContent;""", address="", keyless="refused", reopens=False)
     assert "open Plume again" in out
+
+
+def test_a_plume_with_no_browser_stops_offering_a_fresh_tab(tmp_path, docs):
+    """Under --no-open the bridge can never open a tab, so the button goes, and says why."""
+    out = run_page(tmp_path, docs, """
+        $('problem-reopen').click(); await page.settle();
+        return { note: $('problem-note').textContent, offer: !$('problem-reopen').hidden };""",
+                   address="", keyless="refused", reopens="none")
+    assert out["offer"] is False
+    assert "cannot open a tab" in out["note"] and "open Plume again" in out["note"]

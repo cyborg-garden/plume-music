@@ -33,11 +33,13 @@ export function lostWords(hasKey) {
   };
 }
 
-/* What asking for a fresh tab came to. */
-export function reopenWords(opened) {
-  return opened
-    ? 'Plume opened in a new tab. You can close this one.'
-    : 'Plume could not open a new tab. Close this tab and open Plume again.';
+/* What asking for a fresh tab came to. canOpen is false when this Plume has no browser to
+   open a tab in, so asking again would never work. */
+export function reopenWords(opened, canOpen = true) {
+  if (opened) return 'Plume opened in a new tab. You can close this one.';
+  return canOpen
+    ? 'Plume could not open a new tab. Close this tab and open Plume again.'
+    : 'This Plume cannot open a tab itself. Go back to the tab that opened it, or open Plume again.';
 }
 
 /* Quit, pressed. A take that is running is stopped by quitting, so the first press says so

@@ -135,7 +135,11 @@ export async function start(html, { takes, docs, guide = null, home = null, live
     if (path === '/api/session') return reply(200, { csrf: 'ab'.repeat(32), open_take: pinned, app });
     /* Quit answers once the take is stopped. A tab with no key may ask for a fresh tab. */
     if (op === 'quit') { page.live = { state: 'idle' }; page.quit = (page.quit || 0) + 1; return reply(200, { quitting: true, stopped: true }); }
-    if (op === 'reopen') return reply(reopens ? 200 : 409, reopens ? { opened: true } : { error: 'no' });
+    // reopens: true opens a tab, false is a refusal for now, 'none' is a bridge with no browser.
+    if (op === 'reopen') {
+      if (reopens === 'none') return reply(404, { error: 'not found' });
+      return reply(reopens ? 200 : 409, reopens ? { opened: true } : { error: 'no' });
+    }
     if (path === '/api/takes') return reply(200, { takes: takes.map((t) => Object.assign({}, t, page.saved[t.id])) });
     if (op.startsWith('video/')) return reply(op === 'video/upload' ? 202 : 200, page.video);
     if (path.startsWith('/api/take/')) {

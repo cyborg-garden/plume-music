@@ -253,6 +253,11 @@ def test_a_tab_that_could_not_be_opened_falls_back_to_opening_plume_again(tmp_pa
     assert "open Plume again" in words[1]
 
 
+def test_a_plume_that_cannot_open_tabs_is_not_asked_again(tmp_path):
+    words = run_js(tmp_path, "session", body="return session.reopenWords(false, false);")
+    assert "cannot open a tab" in words and "Go back to the tab" in words
+
+
 @pytest.mark.parametrize("running,armed,send", [(False, False, True), (False, True, True),
                                                 (True, False, False), (True, True, True)])
 def test_quit_asks_once_before_it_stops_a_running_take(tmp_path, running, armed, send):

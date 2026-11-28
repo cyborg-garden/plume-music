@@ -151,7 +151,8 @@ def test_no_browser_means_no_fresh_tab(library, state):  # noqa: ARG001
     srv = gui.GuiServer(roots=[library], log=lambda line: None, **QUIET).start()
     try:
         client = Client(srv).login()
-        assert client.post("/api/reopen", {})[0].status == 409
+        # Not 409: there is no browser to try again with, and the page stops offering it.
+        assert client.post("/api/reopen", {})[0].status == 404
     finally:
         srv.close()
 
@@ -266,6 +267,35 @@ def test_a_system_shutdown_quits_the_way_quit_does(library, state, sig):  # noqa
     assert signal.getsignal(getattr(signal, sig)) is before
 
 
+def test_a_handler_python_did_not_set_is_left_alone_on_the_way_out(library, state, monkeypatch):  # noqa: ARG001
+    """In an embedded host signal.signal can answer None: putting None back would raise."""
+    real = signal.signal
+    put_back = []
+
+    def fake_signal(sig, handler):
+        put_back.append(handler)
+        if handler is None:
+            raise TypeError("signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable")
+        return None
+
+    monkeypatch.setattr(plume_app, "_catch_quit_signals", lambda quit_: {signal.SIGINT: None})
+    monkeypatch.setattr(signal, "signal", fake_signal)
+    try:
+        doc = plume_app.run(takes=library, opener=lambda url: True, wait=lambda running: None, **QUIET)
+    finally:
+        monkeypatch.setattr(signal, "signal", real)
+    assert doc["take_stopped"] is True and put_back == []
+
+
+def test_json_output_is_json_alone_with_the_link_on_stderr(library, state, monkeypatch, capsys):  # noqa: ARG001
+    monkeypatch.setattr(gui, "open_in_browser", lambda url: False)
+    monkeypatch.setattr(plume_app.App, "wait", lambda self, timeout=None: True)
+    assert cli.main(["app", "--json", "--takes", str(library)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"already_open": False, "take_stopped": True}
+    assert out.err.startswith("Open this link in your browser: http://127.0.0.1:")
+
+
 # ------------------------------------------------------------------ one at a time
 
 def test_a_second_launch_opens_the_first_apps_page(library, state):  # noqa: ARG001
@@ -313,8 +343,31 @@ def test_a_second_launch_with_no_browser_gives_the_link_in_plain_words(library, 
         assert up.wait(10)
         said = []
         doc = plume_app.run(takes=library, opener=lambda url: False, write=said.append, **QUIET)
-        assert doc == {"already_open": True, "opened": False}
-        assert said[0].startswith("Plume is already open. Open this link in your browser: http://127.0.0.1:")
+        assert said == []                # the command says it, once, in its own words
+        assert doc["already_open"] is True and doc["opened"] is False
+        assert doc["link"].startswith("http://127.0.0.1:")
+    finally:
+        _login(gui.fresh_url()).post("/api/quit", {})
+        thread.join(20)
+
+
+def test_a_second_launch_from_the_cli_gives_the_link_once_and_no_blank_line(library, state, monkeypatch, capsys):  # noqa: ARG001
+    up = threading.Event()
+
+    def wait(running):
+        up.set()
+        assert running.wait(20)
+
+    thread = threading.Thread(target=lambda: plume_app.run(takes=library, opener=lambda url: True,
+                                                           wait=wait, **QUIET), daemon=True)
+    thread.start()
+    try:
+        assert up.wait(10)
+        monkeypatch.setattr(gui, "open_in_browser", lambda url: False)
+        assert cli.main(["app", "--takes", str(library)]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert len(lines) == 1
+        assert lines[0].startswith("Plume is already open. Open this link in your browser: http://127.0.0.1:")
     finally:
         _login(gui.fresh_url()).post("/api/quit", {})
         thread.join(20)
@@ -351,12 +404,124 @@ def test_a_place_held_by_a_reused_pid_that_never_answers_is_taken_over(state):  
     assert plume_app._read_holder(path) == (os.getpid(), 0)
 
 
+def _aged(path, seconds=3600):
+    os.utime(path, (time.time() - seconds, time.time() - seconds))
+
+
+class _Clock:
+    """A clock that a sleep moves on, so a wait runs out without waiting."""
+
+    def __init__(self, on_sleep=None):
+        self.now = 0.0
+        self.sleeps = 0
+        self.on_sleep = on_sleep
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps += 1
+        self.now += seconds
+        if self.on_sleep is not None:
+            self.on_sleep(self.sleeps)
+
+
 @pytest.mark.parametrize("junk", ["", "{", "[]", '{"pid": true, "port": 0}', '{"pid": "1", "port": 0}'])
-def test_a_place_that_cannot_be_read_is_taken_over(state, junk):  # noqa: ARG001
+def test_an_old_place_that_cannot_be_read_is_taken_over_at_once(state, junk):  # noqa: ARG001
     path = plume_app.app_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(junk)
-    assert plume_app.claim_or_find(path, wait=0.3) is None
+    _aged(path)
+    clock = _Clock()
+    assert plume_app.claim_or_find(path, wait=30, clock=clock, sleep=clock.sleep) is None
+    assert clock.sleeps == 0
+    assert plume_app._read_holder(path) == (os.getpid(), 0)
+
+
+@pytest.mark.parametrize("junk", ["", '{"pid": 1'])
+def test_a_young_place_that_cannot_be_read_is_an_app_still_starting(state, monkeypatch, junk):  # noqa: ARG001
+    """An empty or half-written app.json is a first launch mid-write, not a crash."""
+    path = plume_app.app_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(junk)
+    monkeypatch.setattr(plume_app, "_link_to", lambda pid, port: "LINK" if port == 5 else None)
+
+    def first_finishes_writing(n):
+        if n == 3:
+            path.write_text(json.dumps({"pid": os.getpid(), "port": 5}))
+
+    clock = _Clock(first_finishes_writing)
+    assert plume_app.claim_or_find(path, wait=30, clock=clock, sleep=clock.sleep) == "LINK"
+    assert plume_app._read_holder(path) == (os.getpid(), 5)       # the first app's claim stands
+
+
+def test_a_young_unreadable_place_is_taken_over_only_once_the_wait_runs_out(state):  # noqa: ARG001
+    path = plume_app.app_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("")
+    clock = _Clock()
+    assert plume_app.claim_or_find(path, wait=2, clock=clock, sleep=clock.sleep) is None
+    assert clock.now >= 2
+    assert plume_app._read_holder(path) == (os.getpid(), 0)
+
+
+def test_an_unreadable_place_replaced_while_judged_is_not_removed(state, monkeypatch):  # noqa: ARG001
+    """Judged stale, then a launch took the place: the new claim is not the one removed."""
+    path = plume_app.app_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("")
+    real = plume_app._find_running
+    claims = []
+
+    def find_then_replaced(p, **kw):
+        found = real(p, **kw)
+        if not claims:
+            claims.append(1)
+            plume_app._unlink(p)
+            p.write_text(json.dumps({"pid": os.getppid(), "port": 0}))
+        return found
+
+    monkeypatch.setattr(plume_app, "_find_running", find_then_replaced)
+    monkeypatch.setattr(plume_app, "_link_to", lambda pid, port: None)
+    clock = _Clock()
+    with pytest.raises(plume_app.AppError):
+        plume_app.claim_or_find(path, wait=0, attempts=1, clock=clock, sleep=clock.sleep)
+    assert plume_app._read_holder(path) == (os.getppid(), 0)
+
+
+def test_app_json_is_never_seen_half_written(state, monkeypatch):  # noqa: ARG001
+    """The claim is linked in whole, and the port is moved into place whole."""
+    path = plume_app.app_state_path()
+    writes = []
+    real_write = os.write
+
+    def watched_write(fd, data):
+        writes.append(path.exists() and path.read_bytes())
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", watched_write)
+    assert plume_app._claim(path) is True
+    plume_app._say_port(path, 4321)
+    monkeypatch.setattr(os, "write", real_write)
+    # Each write landed in a file of its own: app.json was absent, or still whole.
+    assert writes[0] is False
+    assert json.loads(writes[1]) == {"pid": os.getpid(), "port": 0}
+    assert plume_app._read_holder(path) == (os.getpid(), 4321)
+    assert sorted(p.name for p in state.iterdir()) == ["app.json"]
+    if not WINDOWS:
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_claim_still_holds_where_files_cannot_be_linked(state, monkeypatch):  # noqa: ARG001
+    def no_links(src, dst):
+        raise OSError("no hard links on this file system")
+
+    monkeypatch.setattr(os, "link", no_links)
+    path = plume_app.app_state_path()
+    assert plume_app._claim(path) is True
+    assert plume_app._claim(path) is False
+    assert plume_app._read_holder(path) == (os.getpid(), 0)
+    assert sorted(p.name for p in state.iterdir()) == ["app.json"]
 
 
 def test_a_place_that_keeps_coming_back_is_said_in_plain_words(state, monkeypatch):  # noqa: ARG001
@@ -404,6 +569,118 @@ def test_the_reaper_prunes_records_of_sessions_whose_process_died(state, plume_r
     record.write_text("{}")
     plume_app.reap_stale()
     assert not record.exists()
+
+
+# ------------------------------------------------------------------ takes whose bridge died
+
+def _sleeper():
+    """A live process that is not a take, standing in for one.  It plays nothing."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+
+def _owner(state, *, bridge, pid, folder, stop_asked=False):
+    path = gui.guitake.takes_running_dir(state / "take.log") / f"{pid}.json"
+    gui.guitake.write_private_atomic(path, {"bridge": bridge, "pid": pid, "folder": str(folder),
+                                            "stop_asked": stop_asked})
+    return path
+
+
+def _rec(pid, folder):
+    from plume import realtime
+    return realtime.LiveSession(pid=pid, kind="lead", record_dir=str(folder) + "/")
+
+
+def test_a_take_whose_bridge_died_is_stopped_by_the_next_launch(state, tmp_path):
+    take = _sleeper()
+    try:
+        folder = tmp_path / "takes" / "2031-02-03-040506"
+        path = _owner(state, bridge=_dead_pid(), pid=take.pid, folder=folder)
+        stopped = []
+        asked = plume_app.reap_orphan_takes(sessions=lambda: [_rec(take.pid, folder)],
+                                            stopper=stopped.append, background=False)
+        assert asked == [take.pid]
+        assert [r.pid for r in stopped] == [take.pid]
+        assert not path.exists()
+    finally:
+        take.kill()
+        take.wait()
+
+
+def test_a_take_is_found_by_its_folder_when_its_record_names_another_pid(state, tmp_path):
+    """A Windows venv launcher: the record has the real interpreter's pid."""
+    take = _sleeper()
+    try:
+        folder = tmp_path / "f"
+        _owner(state, bridge=_dead_pid(), pid=take.pid, folder=folder)
+        stopped = []
+        plume_app.reap_orphan_takes(sessions=lambda: [_rec(take.pid + 5000, folder)],
+                                    stopper=stopped.append, background=False)
+        assert [(r.pid, r.own_group) for r in stopped] == [(take.pid, True)]
+    finally:
+        take.kill()
+        take.wait()
+
+
+def test_a_take_whose_bridge_lives_is_left_to_it(state, tmp_path):
+    folder = tmp_path / "f"
+    path = _owner(state, bridge=os.getpid(), pid=os.getpid(), folder=folder)
+    stopped = []
+    assert plume_app.reap_orphan_takes(sessions=lambda: [_rec(os.getpid(), folder)],
+                                       stopper=stopped.append, background=False) == []
+    assert stopped == [] and path.exists()
+
+
+def test_a_take_already_asked_to_stop_is_not_asked_again(state, tmp_path):
+    """A second ask would cut its ending short."""
+    take = _sleeper()
+    try:
+        folder = tmp_path / "f"
+        path = _owner(state, bridge=_dead_pid(), pid=take.pid, folder=folder, stop_asked=True)
+        stopped = []
+        plume_app.reap_orphan_takes(sessions=lambda: [_rec(take.pid, folder)],
+                                    stopper=stopped.append, background=False)
+        assert stopped == [] and path.exists()
+    finally:
+        take.kill()
+        take.wait()
+
+
+def test_a_reused_pid_with_no_session_record_is_never_signalled(state, tmp_path):
+    """The take's pid is alive, but no session names it: only the note goes, once old."""
+    folder = tmp_path / "f"
+    young = _owner(state, bridge=_dead_pid(), pid=os.getppid(), folder=folder)
+    stopped = []
+    plume_app.reap_orphan_takes(sessions=lambda: [], stopper=stopped.append, background=False)
+    assert stopped == [] and young.exists()          # may be a take still starting
+    _aged(young)
+    plume_app.reap_orphan_takes(sessions=lambda: [], stopper=stopped.append, background=False)
+    assert stopped == [] and not young.exists()
+
+
+def test_a_note_for_a_take_that_has_ended_is_cleared(state, tmp_path):
+    path = _owner(state, bridge=_dead_pid(), pid=_dead_pid(), folder=tmp_path / "f")
+    junk = path.with_name("123.json")
+    junk.write_text("{")
+    _aged(junk)
+    plume_app.reap_orphan_takes(sessions=lambda: [], stopper=lambda rec: None, background=False)
+    assert not path.exists() and not junk.exists()
+
+
+def test_the_launch_reaper_ends_orphan_takes_through_the_session_registry(state, tmp_path, plume_registry, monkeypatch):
+    from plume import realtime
+    take = _sleeper()
+    try:
+        folder = tmp_path / "f"
+        _owner(state, bridge=_dead_pid(), pid=take.pid, folder=folder)
+        (plume_registry / f"{take.pid}.json").write_text(json.dumps(_rec(take.pid, folder).to_dict()))
+        stopped = []
+        done = threading.Event()
+        monkeypatch.setattr(realtime, "stop_session", lambda rec, **kw: stopped.append(rec.pid) or done.set())
+        plume_app.reap_stale()
+        assert done.wait(10) and stopped == [take.pid]
+    finally:
+        take.kill()
+        take.wait()
 
 
 def test_each_launch_reaps_first(library, state):

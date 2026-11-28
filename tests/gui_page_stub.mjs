@@ -71,7 +71,7 @@ function store() {
     removeItem: (k) => map.delete(k) };
 }
 
-export async function start(html, { takes, docs, guide = null, home = null, live = null, address = '#k=' + 'ab'.repeat(32), pinned = null, stored = null, setup = null }) {
+export async function start(html, { takes, docs, guide = null, home = null, live = null, address = '#k=' + 'ab'.repeat(32), pinned = null, stored = null, setup = null, app = false, reopens = true, keyless = 'served' }) {
   const page = { byId: new Map(), activeElement: null, calls: [], held: [], frames: [], rects: {}, failNext: {}, saved: {},
     home, live: live || { state: 'idle' }, replies: {}, down: false, later: new Map(),
     /* What the bridge says of a take's video until a test says otherwise. */
@@ -117,6 +117,8 @@ export async function start(html, { takes, docs, guide = null, home = null, live
     const held = page.held.find((h) => h.op === op && !h.taken);
     if (held) { held.taken = true; await held.until; }
     if (page.down) throw new TypeError('Failed to fetch');
+    /* keyless: 'refused' answers a request with no page key as the real bridge does. */
+    if (keyless === 'refused' && !call.key && op !== 'reopen') return reply(401, { error: 'no session' });
     if (page.failNext[op]) { page.failNext[op] -= 1; return reply(500, { error: 'no' }); }
     /* Set a reply to answer that op with: [status, doc], used once. */
     if (page.replies[op]) { const [status, doc] = page.replies[op]; delete page.replies[op]; return reply(status, doc); }
@@ -130,7 +132,10 @@ export async function start(html, { takes, docs, guide = null, home = null, live
     if (op === 'style') { page.home.style = body.style || null; return reply(200, { style: page.home.style }); }
     if (op === 'midi') { page.home.midi = { ...(page.home.midi || { problem: null }), choice: body.midi }; return reply(200, { midi: body.midi }); }
     if (op === 'instrument') { page.home.instrument = body.instrument || null; return reply(200, { instrument: page.home.instrument }); }
-    if (path === '/api/session') return reply(200, { csrf: 'ab'.repeat(32), open_take: pinned });
+    if (path === '/api/session') return reply(200, { csrf: 'ab'.repeat(32), open_take: pinned, app });
+    /* Quit answers once the take is stopped. A tab with no key may ask for a fresh tab. */
+    if (op === 'quit') { page.live = { state: 'idle' }; page.quit = (page.quit || 0) + 1; return reply(200, { quitting: true, stopped: true }); }
+    if (op === 'reopen') return reply(reopens ? 200 : 409, reopens ? { opened: true } : { error: 'no' });
     if (path === '/api/takes') return reply(200, { takes: takes.map((t) => Object.assign({}, t, page.saved[t.id])) });
     if (op.startsWith('video/')) return reply(op === 'video/upload' ? 202 : 200, page.video);
     if (path.startsWith('/api/take/')) {

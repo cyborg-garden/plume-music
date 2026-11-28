@@ -19,13 +19,40 @@ export function pinnedRoute(cameByLink, pinned, address) {
   return cameByLink && pinned && !address ? '#/take/' + pinned : null;
 }
 
-/* The bridge refused this page. hasKey says whether this tab holds a key at all. */
+/* The bridge refused this page. hasKey says whether this tab holds a key at all. A tab
+   without one can ask Plume to open a fresh tab of its own: reopen says to offer that. */
 export function lostWords(hasKey) {
   return hasKey ? {
     title: 'This page\'s link has stopped working.',
-    text: 'Plume restarted, or a newer link was opened. Close this tab and open Plume again.'
+    text: 'Plume restarted, or a newer link was opened. Close this tab and open Plume again.',
+    reopen: false
   } : {
     title: 'This tab has no key.',
-    text: 'The key stays in the tab that opened the link, so a second tab cannot use it. Go back to that tab, or close this one and open Plume again.'
+    text: 'The key stays in the tab that opened Plume, so a second tab cannot use it. Open a new Plume tab here, or go back to the first one.',
+    reopen: true
+  };
+}
+
+/* What asking for a fresh tab came to. */
+export function reopenWords(opened) {
+  return opened
+    ? 'Plume opened in a new tab. You can close this one.'
+    : 'Plume could not open a new tab. Close this tab and open Plume again.';
+}
+
+/* Quit, pressed. A take that is running is stopped by quitting, so the first press says so
+   and only a second press, while armed, quits. */
+export function quitStep(running, armed) {
+  if (!running || armed) return { send: true, label: 'Quitting', note: '' };
+  return { send: false, label: 'Stop the take and quit', note: 'A take is running. Quitting stops it first.' };
+}
+
+/* What the page says once Plume has closed. */
+export function closedWords(stopped) {
+  return {
+    title: 'Plume has closed.',
+    text: stopped === false
+      ? 'The take is still ending. Your takes stay on this computer. You can close this tab.'
+      : 'Your takes stay on this computer. You can close this tab.'
   };
 }

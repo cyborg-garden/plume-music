@@ -6,14 +6,16 @@ those notes into the arrangement:
 
 - ``check`` asks whether AbletonOSC answers and which of plume's tracks the set has.
   It only reads.
-- ``start`` waits for plume's MIDI port to show up in Live, puts the playhead after
+- ``start`` waits for plume's MIDI port to show up in Live, checks that the
+  arrangement loop and punch in and out are off, puts the playhead after
   everything already in the arrangement, reads the playhead back, points each of
   plume's tracks at the port and its channel, arms them and starts recording.
 - ``stop`` stops the transport and turns recording off.
 
 The rule ``start`` never bends: it records only when the playhead reads back at a
-point after every clip in the set.  If any answer is missing, or the playhead is not
-where it must be, nothing is recorded, so an earlier take is never recorded over.
+point after every clip in the set, with the arrangement loop and punch in and out
+off.  If any answer is missing, or the playhead is not where it must be, nothing is
+recorded, so an earlier take is never recorded over.
 
 AbletonOSC listens on UDP port 11000 and sends every answer to UDP port 11001 on the
 machine that asked.  Only one program can hold 11001, so one :class:`Client` is the
@@ -518,6 +520,26 @@ def start(client: Client, tracks: dict[str, str] | None = None,
             "Live's settings, under Link, Tempo & MIDI, turn Track on for that "
             "input. 'plume ableton check' lists the inputs Live has.")
 
+    # Live's arrangement loop sends the playhead back to the loop start when it reaches
+    # the loop end, and punch in or out moves where recording starts and stops.  Either
+    # could record over an earlier clip wherever the playhead starts, so both must read
+    # back off.  Plume does not turn them off: the set is the player's.
+    held = {name: _first(client.ask(f"/live/song/get/{name}"))
+            for name in ("loop", "punch_in", "punch_out")}
+    unknown = [name for name, on in held.items() if not isinstance(on, (bool, int))]
+    if unknown:
+        return refuse("Live did not say whether its arrangement loop and punch in and "
+                      "out are off, so plume cannot be sure the take stays after the "
+                      "last clip.")
+    on = [name for name, value in held.items() if value]
+    if on:
+        what = {"loop": "the arrangement loop", "punch_in": "punch in",
+                "punch_out": "punch out"}
+        return refuse("In Live, " + " and ".join(what[n] for n in on) + " is on. "
+                      "With it on, recording can go back over earlier clips. Next: "
+                      "turn it off in Live's transport bar, then run this again.",
+                      held_on=on)
+
     # Record after everything already there.  Live is taken not to accept a position
     # past the song's length (unverified against a real Live), so aim just after the
     # last clip and read it back: if the playhead is not where it must be, do not
@@ -582,6 +604,11 @@ def start(client: Client, tracks: dict[str, str] | None = None,
     if not ready:
         return refuse("None of plume's tracks took the MIDI port and armed. Next: "
                       "'plume ableton check' says what each track is missing.")
+    # Plume leaves other tracks as they are.  One the player armed records too, after
+    # the last clip like the rest, so name it.
+    others = [i for i in range(len(names)) if i not in order]
+    other_armed = client.ask_tracks("/live/track/get/arm", others)
+    also = [names[i] for i in others if _first(other_armed.get(i))]
 
     # The metronome is off for the take.  Live keeps that setting after the take, so
     # say so when it was on (or when Live did not say).
@@ -605,6 +632,10 @@ def start(client: Client, tracks: dict[str, str] | None = None,
         lines.append("Not recording on " + ", ".join(not_ready) + ": the track did "
                      "not take the MIDI port and its channel, or did not arm. It is "
                      "disarmed.")
+    if also:
+        payload["also_armed"] = also
+        lines.append("Also armed in Live, so also recording: " + ", ".join(also)
+                     + ". Plume leaves these tracks as they are.")
     if missing:
         lines.append(_missing_line(missing))
     if click or click is None:

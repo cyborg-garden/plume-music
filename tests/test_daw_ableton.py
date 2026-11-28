@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import random
 import re
+import select
 import socket
 import struct
 import sys
@@ -298,6 +299,24 @@ class TestClient:
             assert c.ask("/live/song/get/is_playing") == [False]
             assert c.ask("/live/song/get/song_length") == [16.0]
 
+    def test_a_late_answer_to_the_same_question_is_not_taken(self, live):
+        """A stale answer with the very address being asked, already waiting."""
+        fake = live(port_after=None)                   # the port is never listed
+
+        def stale(c, address, *args):
+            """Leave an old answer waiting, and wait until it is there to be read."""
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(ableton.encode(address, *args), (LOOPBACK, fake.reply_port))
+            assert select.select([c._in], [], [], 2.0)[0], "the old answer never came"
+
+        with client_for(fake) as c:
+            stale(c, "/live/song/get/song_length", 999.0)
+            assert c.ask("/live/song/get/song_length") == [16.0]
+            stale(c, "/live/track/get/arm", 0, True)
+            assert c.ask_tracks("/live/track/get/arm", [0]) == {0: [False]}
+            stale(c, "/live/track/get/available_input_routing_types", 0, "plume")
+            assert "plume" not in c.ask("/live/track/get/available_input_routing_types", 0)
+
     def test_a_busy_reply_port_is_a_plain_message(self, live):
         fake = live()
         with client_for(fake):
@@ -507,6 +526,72 @@ class TestStart:
         assert fake.recorded_from == [] and not fake.is_playing
         assert fake.sent("/live/song/continue_playing") == []
 
+    @pytest.mark.parametrize("kw,said", [
+        ({"loop": (0.0, 256.0)}, "the arrangement loop is on"),
+        ({"loop": (60.0, 8.0)}, "the arrangement loop is on"),
+        ({"punch_in": True}, "punch in is on"),
+        ({"punch_out": True}, "punch out is on"),
+        ({"loop": (0.0, 256.0), "punch_in": True}, "the arrangement loop and punch in"),
+    ])
+    def test_a_loop_or_punch_that_is_on_means_no_recording(self, live, kw, said):
+        """A loop over the last clip sends the playhead back over it mid-take."""
+        fake = live([Track("Plume Bass", [(0, 64)]), "Plume Drums"], **kw)
+        payload, human, code = run_start(fake)
+        assert code == 1 and not payload["recording"] and said in human
+        assert "turn it off" in human and payload["held_on"]
+        assert fake.recorded_from == [] and fake.changes == []    # the set is untouched
+        assert fake.loop == kw.get("loop") and fake.punch_in == kw.get("punch_in", False)
+
+    def test_the_loop_check_has_teeth(self, live):
+        """The fake records over earlier clips when told to record with a loop on."""
+        fake = live([Track("Plume Bass", [(0, 64)])], loop=(0.0, 256.0))
+        with client_for(fake) as c:
+            c.tell("/live/song/set/current_song_time", 68.0)
+            c.tell("/live/song/set/record_mode", 1)
+            c.tell("/live/song/continue_playing")
+            assert c.ask("/live/song/get/is_playing") == [True]
+        assert 68.0 in fake.recorded_from and not recorded_safely(fake)
+
+    @pytest.mark.parametrize("deaf", ["/live/song/get/loop", "/live/song/get/punch_in",
+                                      "/live/song/get/punch_out"])
+    def test_no_answer_about_the_loop_means_no_recording(self, live, deaf):
+        fake = live([Track("Plume Bass", [(0, 64)])], deaf=[deaf])
+        with client_for(fake, timeout=0.2) as c:
+            payload, human, code = ableton.start(c, sleep=no_sleep)
+        assert code == 1 and "loop and punch" in human
+        assert fake.recorded_from == [] and fake.changes == []
+
+    def test_another_armed_track_is_named(self, live):
+        fake = live(["Guitar", "Vocals", *BAND])
+        fake.tracks[0].arm = True
+        payload, human, code = run_start(fake)
+        assert code == 0 and payload["also_armed"] == ["Guitar"]
+        assert "Also armed in Live, so also recording: Guitar." in human
+        assert "Vocals" not in human and fake.tracks[0].arm is True
+
+    def test_no_other_armed_track_no_line(self, live):
+        fake = live(["Guitar", *BAND])
+        payload, human, code = run_start(fake)
+        assert code == 0 and "also_armed" not in payload and "Also armed" not in human
+
+    def test_every_track_is_set_to_monitor_in(self, live):
+        fake = live()
+        run_start(fake)
+        sent = fake.sent("/live/track/set/current_monitoring_state")
+        assert sorted(sent) == [[i, 0] for i in range(len(BAND))]
+        assert all(t.monitoring == 0 for t in fake.tracks)
+
+    def test_two_tracks_on_the_wrong_channel_are_both_disarmed(self, live):
+        fake = live(wont_route=["Plume Bass", "Plume Lead"])
+        payload, human, code = run_start(fake)
+        assert code == 0 and fake.record_mode
+        for name in ("Plume Bass", "Plume Lead"):
+            assert next(t for t in fake.tracks if t.name == name).arm is False
+        disarmed = [v for v in fake.sent("/live/track/set/arm") if v[1] == 0]
+        assert sorted(disarmed) == [[1, 0], [3, 0]]
+        assert recorded_on_the_right_inputs(fake)
+        assert len(fake.recorded_on[0]) == len(BAND) - 2
+
     def test_a_live_that_is_already_playing_is_left_alone(self, live):
         fake = live(playing=True)
         _, human, code = run_start(fake)
@@ -634,7 +719,8 @@ class TestStart:
         rng = random.Random(20261127)
         knobs = ["/live/track/get/arrangement_clips/start_time",
                  "/live/track/get/arrangement_clips/length", "/live/song/get/song_length",
-                 "/live/song/get/current_song_time", "/live/track/get/arm"]
+                 "/live/song/get/current_song_time", "/live/track/get/arm",
+                 "/live/song/get/loop", "/live/song/get/punch_in"]
         outcomes = {0: 0, 1: 0}
         for _ in range(60):
             tracks = []
@@ -655,9 +741,12 @@ class TestStart:
                 kw["song_length"] = max(0.0, end + rng.choice([-40, -1, 0, 0.25, 2]))
             elif fault < 0.6:
                 kw["deaf"] = [rng.choice(knobs)]
-            elif fault < 0.8:
+            elif fault < 0.7:
                 kw["wont_route"] = rng.sample(BAND, rng.randint(1, 3))
                 kw["wont_disarm"] = rng.sample(kw["wont_route"], rng.randint(0, 1))
+            elif fault < 0.85:
+                kw["loop"] = (rng.choice([0.0, 4.0, end]), rng.choice([4.0, 64.0, 512.0]))
+                kw["punch_in"] = rng.random() < 0.3
             fake = live(tracks, **kw)
             with client_for(fake, timeout=0.15) as c:
                 payload, _, code = ableton.start(c, sleep=no_sleep)

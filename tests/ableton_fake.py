@@ -133,7 +133,7 @@ class FakeLive:
     def __init__(self, tracks=(), *, silent=False, song_length=None, port="plume",
                  port_after=0, stuck_playhead=False, deaf=(), wont_arm=(),
                  wont_route=(), wont_disarm=(), playing=False, wont_record=False,
-                 playhead_lands=0.0):
+                 playhead_lands=0.0, loop=None, punch_in=False, punch_out=False):
         self.tracks = [t if isinstance(t, Track) else Track(t) for t in tracks]
         self.silent = silent
         self.port_name = port
@@ -151,6 +151,10 @@ class FakeLive:
         #: The playhead lands this many beats from where it was put.
         self.playhead_lands = playhead_lands
         self._song_length = song_length
+        #: The arrangement loop as (start beat, length in beats), or None when off.
+        self.loop = loop
+        self.punch_in = punch_in
+        self.punch_out = punch_out
         self.song_time = 0.0
         self.is_playing = playing
         self.record_mode = False
@@ -287,6 +291,16 @@ class FakeLive:
                 self.song_time = (min(float(v[0]), float(self.song_length))
                                   + self.playhead_lands)
             return None
+        if address == "/live/song/get/loop":
+            return [self.loop is not None]
+        if address == "/live/song/get/loop_start":
+            return [float(self.loop[0] if self.loop else 0.0)]
+        if address == "/live/song/get/loop_length":
+            return [float(self.loop[1] if self.loop else 16.0)]
+        if address == "/live/song/get/punch_in":
+            return [self.punch_in]
+        if address == "/live/song/get/punch_out":
+            return [self.punch_out]
         if address == "/live/song/get/metronome":
             return [self.metronome]
         if address == "/live/song/set/metronome":
@@ -299,6 +313,12 @@ class FakeLive:
             self.is_playing = True
             if self.record_mode:
                 self.recorded_from.append(self.song_time)
+                if self.loop is not None:
+                    # A playhead before the loop end jumps back to the loop start
+                    # and keeps recording there.
+                    start, length = self.loop
+                    if self.song_time < start + length:
+                        self.recorded_from.append(float(start))
                 self.recorded_on.append([(t.name, t.routing, t.channel)
                                          for t in self.tracks if t.arm])
             return None

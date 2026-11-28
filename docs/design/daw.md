@@ -5,7 +5,7 @@ records them. This page fixes the parts both sides must agree on: track names,
 channels, the MIDI port, the template files, and what `plume ableton` does.
 
 It covers Ableton Live and Logic Pro. Live has record control through `plume ableton`.
-Logic has a template and a recipe, and no record control in v1.
+Logic has a recipe, and no record control in v1. Its template is not built yet.
 
 How to play this way is in [PLAYING.md](../PLAYING.md), under "Sending the band to
 Ableton".
@@ -251,30 +251,38 @@ message, exit 1, and nothing recording.
 2. Stop if Live is already playing.
 3. Wait for the MIDI port to appear among a track's inputs. The wait is 30 seconds
    unless `--wait` says otherwise. There is no fixed sleep.
-4. Find the end of the last clip in the whole arrangement, on every track.
-5. Put the playhead four beats after that end, or at the top of an empty set. The
+4. Read the arrangement loop, punch in and punch out. Stop if any of them is on, or
+   if Live does not say. Plume does not turn them off.
+5. Find the end of the last clip in the whole arrangement, on every track.
+6. Put the playhead four beats after that end, or at the top of an empty set. The
    target stays inside the song's length, on the assumption that Live does not take
    a position past it (unverified).
-6. Read the playhead back.
-7. Point each track at the port and its channel, set Monitor to In, and arm it. Read
+7. Read the playhead back.
+8. Point each track at the port and its channel, set Monitor to In, and arm it. Read
    the port, the channel and the arm state back.
-8. Disarm each track that did not take all three, and read that back. A track that
+9. Disarm each track that did not take all three, and read that back. A track that
    still reads armed ends the command.
-9. Read the metronome, turn it off, turn record on, and start the transport. When
-   the metronome was on, `start` says it stays off after the take.
-10. Read back that Live is playing and recording. If not, stop it again.
+10. Read the metronome, turn it off, turn record on, and start the transport. When
+    the metronome was on, `start` says it stays off after the take.
+11. Read back that Live is playing and recording. If not, stop it again.
 
 **The rule that does not bend.** Live records only when the playhead reads back after
-every clip in the set, within one beat of where Plume put it. A missing answer about
-any clip, the song length or the playhead means no recording. An earlier take is never
+every clip in the set, within one beat of where Plume put it, and the arrangement
+loop, punch in and punch out all read back off. A loop sends the playhead back to the
+loop start, and punch moves where recording starts and stops, so either could record
+over an earlier clip. A missing answer about any clip, the song length, the loop,
+punch or the playhead means no recording. An earlier take is never
 recorded over.
 
 `start` moves Live's transport, so it needs the same consent as a live take: a person
 at the terminal, or `PLUME_ALLOW_AUDIO=1`.
 
 A track that does not take the port and its channel, or does not arm, is disarmed
-and named, and the rest record. Only a track on Plume's port and its own channel is
-armed when record goes on. When no track is ready, nothing records.
+and named, and the rest record. Only Plume's tracks on Plume's port and their own
+channels are armed by Plume. When no track is ready, nothing records.
+
+Plume leaves other tracks as they are. A track the player armed records too, after
+the last clip like the rest, and `start` names it.
 
 ### stop
 
@@ -313,8 +321,11 @@ on AbletonOSC as published. That take answers what the fake cannot:
   every track in the set, and stops without recording when one does not answer.
 - Whether a track that is told to disarm reads back disarmed.
 - Whether Monitor and the metronome end up as set.
+- Whether the loop, punch in and punch out questions answer with Live's transport
+  bar, so a loop that is on is seen.
 
 ## Logic
 
 Logic uses the same eight track names, the same channels and the same port rule. Its
-recipe goes in `docs/daw/logic.md` (not written). Record is pressed by hand.
+recipe is [docs/daw/logic.md](../daw/logic.md). Record is pressed by hand. The Logic
+template is not built yet.

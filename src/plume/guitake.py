@@ -1082,6 +1082,66 @@ def _finite(value):
     return value
 
 
+# ------------------------------------------------------------ which bridge owns a take
+
+#: Beside the take log: one file for each take a bridge started, named by the take's pid.
+#: A take runs in its own session and outlives a bridge that crashes, so a later launch
+#: reads these to find a take whose bridge has gone, and ends it.
+TAKES_RUNNING = "takes-running"
+
+
+def takes_running_dir(log_path) -> Path:
+    return Path(log_path).with_name(TAKES_RUNNING)
+
+
+def write_private_atomic(path: Path, doc: dict) -> None:
+    """``doc`` as JSON at ``path``, private, and never seen half written.
+
+    Written to a fresh file in the same folder, then moved over ``path`` in one step, so
+    a reader finds the old document or the new one, never an empty or partial file.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    oscompat.chmod_private(path.parent, 0o700)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = oscompat.open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        try:
+            oscompat.fchmod_private(fd, 0o600)
+            os.write(fd, json.dumps(doc).encode())
+        finally:
+            os.close(fd)
+        oscompat.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def read_take_owner(path: Path) -> dict | None:
+    """What a file in :data:`TAKES_RUNNING` says, or None if it is not one."""
+    try:
+        fd = oscompat.open_private(path, oscompat.read_flags())
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, encoding="utf-8") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            doc = json.load(f)
+        bridge, pid, folder = doc["bridge"], doc["pid"], doc["folder"]
+        for n in (bridge, pid):
+            if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+                return None
+        if not isinstance(folder, str) or not isinstance(doc.get("stop_asked", False), bool):
+            return None
+        return {"bridge": bridge, "pid": pid, "folder": folder,
+                "stop_asked": bool(doc.get("stop_asked", False))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 # ----------------------------------------------------------------------------- the take
 
 @dataclass
@@ -1808,6 +1868,7 @@ class TakeRunner:
             self._setup.put_style(style)
         now = self._clock()
         take = _Take(proc, folder, route, key, style, started=now, grew=now)
+        self._own(take)
         with self._lock:
             self._take = take
             self._preparing = False
@@ -1821,6 +1882,26 @@ class TakeRunner:
             threading.Thread(target=self._watch, args=(take,), name="plume-gui-take",
                              daemon=True).start()
         return doc
+
+    # -- which bridge owns it
+
+    def _owner_path(self, take: _Take) -> Path:
+        return takes_running_dir(self._log_path()) / f"{take.proc.pid}.json"
+
+    def _own(self, take: _Take) -> None:
+        """Say this bridge started the take, so a later launch can end it if this one dies."""
+        try:
+            write_private_atomic(self._owner_path(take), {
+                "bridge": os.getpid(), "pid": take.proc.pid, "folder": str(take.folder),
+                "stop_asked": take.stop_asked})
+        except (OSError, TypeError, ValueError):
+            pass                         # bookkeeping: the take plays on without it
+
+    def _disown(self, take: _Take) -> None:
+        try:
+            self._owner_path(take).unlink()
+        except (OSError, TypeError, ValueError):
+            pass
 
     def _failed(self, message: str) -> dict:
         with self._lock:
@@ -1855,6 +1936,8 @@ class TakeRunner:
             take.stop_asked = True
             take.stop_since = self._clock()
             take.note = note
+        # A take asked to stop is ending: whoever finds it later must not ask again.
+        self._own(take)
         threading.Thread(target=self._stop_child, args=(take,), name="plume-gui-stop",
                          daemon=True).start()
 
@@ -2109,6 +2192,7 @@ class TakeRunner:
                 if take.route.output is not None:
                     # The output is the likeliest thing to change, and Settings is where it is.
                     result["settings"] = True
+        self._disown(take)
         with self._lock:
             if self._take is take:
                 self._take = None

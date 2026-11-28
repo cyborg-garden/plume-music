@@ -175,6 +175,8 @@ guitar it is the only way plume can hear you: add `--voice-channel N` (see
 An agent is far too slow to play notes, but fast enough to decide what the next section
 should do. Plume plays bar by bar on its own, and the agent steers from outside. A take
 started from the page's Start takes cues the same way, so an agent can steer that too.
+[agents.md](agents.md) has a block to paste into an agent, every cue word, and how
+to find the running take.
 
 ```bash
 # start the take. The variable is deliberate: without a terminal attached, plume

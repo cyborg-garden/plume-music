@@ -17,7 +17,7 @@ anything audible are never defaults: they wait for an explicit yes.
 - PyInstaller, one-folder build. It starts a simulated take from inside the
   bundle on all four runners.
 - The shell is the default browser plus an in-page Quit on every system. On Mac,
-  a pywebview window is next: it passed all 7 window checks on a Mac runner,
+  a pywebview window is next: it passed all 8 window checks on a Mac runner,
   including as a frozen, signed build.
 - Bundles are 164 to 329 MB unpacked. That is larger than first estimated.
   The top of that range includes ffmpeg, which v1 leaves out, so v1 ships in
@@ -121,6 +121,7 @@ and frozen and signed. Each run gave the same result.
 | Checklist item | Result |
 |---|---|
 | One-time token becomes a login cookie | pass. No token in the address. Script cannot read the cookie. |
+| API request with the login cookie and the page key | pass. The take list answers 200 and names the take. |
 | Host, Origin and Sec-Fetch-Site checks | pass. No request refused. |
 | File upload for "Add a video" | pass for the upload itself. |
 | Saving `mix.wav` | pass. The server writes the file. No browser download is involved. |
@@ -128,8 +129,7 @@ and frozen and signed. Each run gave the same result.
 | Reveal folder | pass. The server makes the call, not the window. |
 | No JavaScript bridge | pass. |
 
-The window came up and finished every check in about
-7 seconds.
+The window came up and finished every check in about 7 seconds.
 
 The page's content policy refuses `eval`, so Python cannot run script in the
 page. The shell does not need to.
@@ -292,7 +292,7 @@ arrives, only the signing identity changes.
 With a real Developer ID, every library shares one team, so library validation
 can likely be turned back on. That is not tested.
 
-**Default:** v1 ships unsigned. Gatekeeper rejects an ad-hoc app, so a Mac user
+**Default:** v1 ships ad-hoc signed, with no Developer ID certificate. Gatekeeper rejects an ad-hoc app, so a Mac user
 opens the download with right-click, then Open. Windows shows a SmartScreen
 warning. Buying a certificate waits for the owner's yes.
 

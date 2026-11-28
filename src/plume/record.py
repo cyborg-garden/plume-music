@@ -35,8 +35,8 @@ from pathlib import Path
 from . import oscompat
 from .inputfx import LABELS as _SOUND_LABELS
 from .mind import CUE_BOUNDARIES, cue_is_exact, parse_cue
-from .realtime import (DEFAULT_MAX_MINUTES, END_FORM, END_INTERRUPT, END_MAX_MINUTES, END_SILENCE,
-                       END_SONG, END_STOPPED, END_TERMINATED, END_WEDGED,
+from .realtime import (DEFAULT_MAX_MINUTES, END_FORM, END_INTERRUPT, END_MAX_MINUTES, END_PARENT_GONE,
+                       END_SILENCE, END_SONG, END_STOPPED, END_TERMINATED, END_WEDGED,
                        REC_CUES, REC_DECISIONS, REC_ENDING, REC_HUMAN, REC_KEEP,
                        REC_MACHINE, REC_MANIFEST, REC_STREAM)
 from .theory import _QUALITIES
@@ -90,6 +90,7 @@ _END_SENTENCE = {
     END_MAX_MINUTES: "The time cap ended this take.",
     END_WEDGED: "The ending got stuck, and the hard deadline closed the take. "
                 "You did not choose this.",
+    END_PARENT_GONE: "The program that started this take closed, so the take ended with it.",
 }
 _END_SILENCE_ALONE = "I heard nothing from you for 30 seconds, so I faded out."
 #: Once a direct input or keys have heard the player, the wait depends on the tempo.
@@ -131,7 +132,7 @@ _TOO_BIG = "This take's log is too big for this page to read. It is still in the
 _END_LABEL = {
     END_STOPPED: "stopped", END_INTERRUPT: "cut", END_TERMINATED: "told to quit",
     END_FORM: "ended", END_SILENCE: "faded out", END_SONG: "wound down",
-    END_MAX_MINUTES: "time cap", END_WEDGED: "hard deadline",
+    END_MAX_MINUTES: "time cap", END_WEDGED: "hard deadline", END_PARENT_GONE: "app closed",
 }
 
 

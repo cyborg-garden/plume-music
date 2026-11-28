@@ -285,7 +285,7 @@ def test_plain_lead_rows_do_not_claim_a_count():
 # ------------------------------------------------------------------- the endings
 
 def test_every_end_constant_is_covered():
-    assert len(ALL_END) == 8
+    assert len(ALL_END) == 9
     assert sorted(record._END_LABEL) == ALL_END
     assert sorted(record._END_SENTENCE) == sorted(set(ALL_END) - {realtime.END_FORM})
 
@@ -307,6 +307,7 @@ def test_each_ending_has_a_sentence_and_a_label(reason):
     (realtime.END_MAX_MINUTES, "60-minute time cap"),
     (realtime.END_WEDGED, "You did not choose this"),
     (realtime.END_FORM, "The arrangement ran out"),
+    (realtime.END_PARENT_GONE, "The program that started this take closed"),
 ])
 def test_ending_sentences(reason, needle):
     assert needle in record.translate(song(20), ending_doc(reason))[-1]["sentence"]

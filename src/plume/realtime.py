@@ -49,6 +49,7 @@ import numpy as np
 
 from . import fx as _fx
 from . import oscompat
+from . import parentwatch as _parentwatch
 from .listen.features import HOP, RMS_FLOOR_DB, WIN, Frame  # noqa: F401 (Frame: typing)
 # Bar-silence level tolerance relative to the human's running level; imported
 # from sim so the two silence rules cannot drift apart again (v1.2: they had,
@@ -1682,6 +1683,7 @@ END_SILENCE = "faded out after hearing nothing from you"
 END_SONG = "the song wound down as planned"
 END_MAX_MINUTES = "reached the max-minutes cap"
 END_WEDGED = "ended by the hard deadline (the graceful ending did not finish)"
+END_PARENT_GONE = "the program that started it closed"
 
 
 # ------------------------------------------------- v1.3: the ending's budget
@@ -3434,7 +3436,8 @@ def jam(*, style: str, seed: int, params, device: str | None = None,
         band_midi=band_midi))
     try:
         with GracefulSignals(on_repeat=lambda _s: hard.arm(
-                END_INTERRUPT, seconds=HARD_EXIT_GRACE_S)) as signals, stream:
+                END_INTERRUPT, seconds=HARD_EXIT_GRACE_S)) as signals, \
+                _parentwatch.watching(lambda: signals.end(END_PARENT_GONE)), stream:
             analysis.start()
             planner.start()
             try:
@@ -4836,6 +4839,16 @@ class GracefulSignals:
                                                    getattr(_signal, "SIGBREAK", None))
                        else END_TERMINATED)
         self.event.set()
+
+    def end(self, reason: str) -> None:
+        """Take the same graceful ending a signal would, for ``reason``.
+
+        For a cause that is not a signal: the parent watch calls this when the program
+        that started the take is gone.  A reason already set is kept.
+        """
+        if not self.event.is_set():
+            self.reason = reason
+            self.event.set()
 
     def __exit__(self, *exc) -> None:
         import signal as _signal  # noqa: PLC0415
@@ -6301,7 +6314,8 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
         band_midi=band_midi))
     try:
         with GracefulSignals(on_repeat=lambda _s: hard.arm(
-                END_INTERRUPT, seconds=HARD_EXIT_GRACE_S)) as signals, stream:
+                END_INTERRUPT, seconds=HARD_EXIT_GRACE_S)) as signals, \
+                _parentwatch.watching(lambda: signals.end(END_PARENT_GONE)), stream:
             analysis.start()
             planner.start()
             try:

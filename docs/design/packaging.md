@@ -17,9 +17,11 @@ anything audible are never defaults: they wait for an explicit yes.
 - PyInstaller, one-folder build. It starts a simulated take from inside the
   bundle on all four runners.
 - The shell is the default browser plus an in-page Quit on every system. On Mac,
-  a pywebview window is next: it passed the whole window checklist on a Mac
-  runner, 8 of 8.
+  a pywebview window is next: it passed all 7 window checks on a Mac runner,
+  including as a frozen, signed build.
 - Bundles are 164 to 329 MB unpacked. That is larger than first estimated.
+  The top of that range includes ffmpeg, which v1 leaves out, so v1 ships in
+  the 164 to 249 MB range.
 - Inside a Mac `.app`, the page server takes 35 seconds to come up unless the
   server skips one name lookup. The fix is known and small, and is not in
   `gui.py` yet.
@@ -38,7 +40,7 @@ anything audible are never defaults: they wait for an explicit yes.
 | Paths | Nothing moves in v1. |
 | CLI for agents | The uv install. The app installs no command. |
 | Mic permission | A usage string in `Info.plist`, plus the audio-input entitlement. |
-| Signing | Hardened runtime with an ad-hoc signature. Unsigned for users (**Default**). |
+| Signing | Hardened runtime, ad-hoc signed, with no Developer ID certificate (**Default**). |
 | Cold start | About 1 to 2 seconds to the page server answering, outside a `.app`. |
 | Identity | "Plume", `garden.cyborg.plume`, the stone icon (**Default**). |
 | Update check | None in v1. |
@@ -125,9 +127,9 @@ and frozen and signed. Each run gave the same result.
 | Audio playback | pass, muted. Range requests answer 206 and the playhead moves. |
 | Reveal folder | pass. The server makes the call, not the window. |
 | No JavaScript bridge | pass. |
-| Frozen and signed build | pass. Same result as the plain run. |
 
-The window came up and finished every check in about 7 seconds.
+The window came up and finished every check in about
+7 seconds.
 
 The page's content policy refuses `eval`, so Python cannot run script in the
 page. The shell does not need to.
@@ -300,8 +302,9 @@ warning. Buying a certificate waits for the owner's yes.
 stone.
 
 - The bundle id is permanent once the app is signed.
-- Other products already use the name "Plume", none of them a music app. "Plume
-  Music" is the unique form, and it matches the PyPI name. Run a fuller name
+- Music products already use the name "Plume": a hardware synth module and a
+  loop and sample pack. Neither is software. "Plume Music" is the more distinct
+  form and matches the PyPI name, but it is not unique. Run a fuller name
   search before the first signed build.
 
 ## Update check

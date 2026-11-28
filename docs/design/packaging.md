@@ -2,10 +2,11 @@
 
 How Plume ships as a double-click app on Mac, Windows and Linux, and why.
 
-Every answer here comes from a throwaway build that froze Plume and ran it in CI
-on four runners: Mac on Apple Silicon, Intel Mac, Windows and Linux. Where a
-number was measured, this page gives it. Where something was not measured, this
-page says so.
+The answers here come from a throwaway build that froze Plume and ran it in CI
+on four runners: Mac on Apple Silicon, Intel Mac, Windows and Linux. The ffmpeg
+licence finding comes from a check of the `imageio-ffmpeg` wheels. Where a
+number was measured, this page gives it. Where something was not measured, or
+was measured only with a stand-in, this page says so.
 
 Status: decided, except where marked **Default**. A default is the recommended
 answer. It holds until the owner picks something else. Money, publishing and
@@ -20,7 +21,10 @@ anything audible are never defaults: they wait for an explicit yes.
   runner, 8 of 8.
 - Bundles are 164 to 329 MB unpacked. That is larger than first estimated.
 - Inside a Mac `.app`, the page server takes 35 seconds to come up unless the
-  server skips one name lookup. The fix is known and small.
+  server skips one name lookup. The fix is known and small, and is not in
+  `gui.py` yet.
+- The bundled ffmpeg must not ship: every build of it is GPL, and the Intel Mac
+  one is marked unredistributable.
 - On a Linux CI runner, the sound library does not load without a sound server.
 
 ## Decisions
@@ -29,13 +33,13 @@ anything audible are never defaults: they wait for an explicit yes.
 |---|---|
 | Bundler | PyInstaller, one-folder only. |
 | Shell | Browser plus in-page Quit everywhere. Then a pywebview window on Mac. |
-| Extras | `play`, `midi` and `notes` are in. Voice is out. ffmpeg is out (**Default**). |
+| Extras | `play`, `midi` and `notes` are in. Voice is out. The bundled ffmpeg is out, for licence reasons. |
 | Formats | Mac `.dmg`. Windows `.zip`. Linux `.tar.gz`. Installers are a stretch goal. |
 | Paths | Nothing moves in v1. |
 | CLI for agents | The uv install. The app installs no command. |
 | Mic permission | A usage string in `Info.plist`, plus the audio-input entitlement. |
 | Signing | Hardened runtime with an ad-hoc signature. Unsigned for users (**Default**). |
-| Cold start | About 1 to 2 seconds to a working page. |
+| Cold start | About 1 to 2 seconds to the page server answering, outside a `.app`. |
 | Identity | "Plume", `garden.cyborg.plume`, the stone icon (**Default**). |
 | Update check | None in v1. |
 | Size | 164 to 249 MB unpacked without ffmpeg, 217 to 329 MB with it. |
@@ -62,8 +66,8 @@ What the self-test covers:
 - A simulated take runs `make`, `render` and `simlead`, each started as a
   detached child the way the page starts one. It writes a mix and a decisions
   file. No sound device is opened.
-- The page's own child command starts the frozen program. The child leads its
-  own process group, so the Windows stop path still works.
+- A child started the way the page starts one runs the frozen program. The
+  child leads its own process group, so the Windows stop path still works.
 - The stop signal reaches a detached frozen child: SIGINT on Mac and Linux,
   SIGBREAK on Windows.
 - The page server answers inside the bundle: token login, cookie flags, every
@@ -72,8 +76,11 @@ What the self-test covers:
 One-file mode is out. It is likely to break the child's process group on
 Windows. That is not tested.
 
-`plume.childproc` gives the child command for both an install and a frozen
-build. The frozen entry point is `childproc.main()`.
+The throwaway build ran on code from before `plume.childproc` existed. It
+proved the frozen child path with a launcher hack of its own, not with
+`childproc`. `plume.childproc` gives the child command for both an install and a
+frozen build, but its frozen path has only run in a simulated layout. It has not
+yet run inside a real bundle. The release build must check it there.
 
 ### What the build spec must collect
 
@@ -81,7 +88,9 @@ build. The frozen entry point is `childproc.main()`.
 2. `mido.backends.rtmidi` and `rtmidi`. mido loads its backend by name.
 3. The data folders listed above.
 4. Leave `pytest` out. When pytest is loaded, the page refuses real children.
-5. Linux only: the system `libportaudio.so.2`, plus a runtime hook so
+5. Leave `imageio-ffmpeg` out. It is a core dependency, so a freeze collects it
+   and its GPL ffmpeg binary unless the spec excludes it. See Extras.
+6. Linux only: the system `libportaudio.so.2`, plus a runtime hook so
    sounddevice finds it. The sounddevice wheel carries PortAudio on Mac and
    Windows only. The soundfile wheel carries libsndfile on all three.
 
@@ -136,7 +145,13 @@ Step 2 ships only after a security pass on the packaged window.
 | `midi` | yes | MIDI in and out. |
 | `notes` | yes | Reads the key from transcribed notes. |
 | `voice` | no | Speech models are large and slow to load. Voice stays in the uv install. |
-| ffmpeg (`imageio-ffmpeg`) | no (**Default**) | Only "Add a video" needs it, and it adds 49 to 88 MB. |
+| ffmpeg (`imageio-ffmpeg`) | no | Licence. It also adds 49 to 88 MB. |
+
+Every ffmpeg binary that `imageio-ffmpeg` 0.6.0 carries is a GPL build. The
+Intel Mac one is also built with nonfree parts and labels itself
+"unredistributable". It must not ship inside the app. This is not a taste call.
+The only other ways to give the app ffmpeg are an LGPL build shipped on purpose,
+or the ffmpeg the user has on the PATH.
 
 Without ffmpeg, only "Add a video" stops working. The page then shows its
 no-tool message. Everything else passes the self-test. A double-clicked Mac app
@@ -161,7 +176,7 @@ Unpacked folder, in MB:
 
 - The first estimate was 110 to 150 MB with ffmpeg. The measured range is 164
   to 329 MB.
-- The v1 default leaves ffmpeg out, so the app is the middle column.
+- v1 leaves ffmpeg out, so the app is the middle column.
 - scipy is 40 to 70 MB, depending on the system. Samples are 10 MB.
 - pywebview adds about 3 MB on Mac.
 - Compressed download sizes (`.dmg`, `.zip`) are not measured yet.
@@ -180,7 +195,9 @@ Seconds:
 
 "Until the page answers" means: start the frozen program, import the page
 server, bind it, and answer the token link and `/`. Imports take 0.7 to 1.6
-seconds of that. Browser launch time is not included.
+seconds of that. Browser launch time is not included. These runs are a bare
+one-folder build, not a `.app`, so they do not include the 35-second stall
+below.
 
 Rule for the shell: show the page skeleton at once, so a slow start never
 looks like a blank window.
@@ -193,10 +210,15 @@ seconds. `http.server.HTTPServer.server_bind` calls it, so the page server takes
 outside a `.app` takes no measurable time, and so does plain Python. The cause
 is not known.
 
-The fix: `gui._Server` overrides `server_bind` with a version that skips the
-lookup. The server never uses the name. With the override, the server binds in
-no measurable time. This fix belongs in `gui.py`, not in a launcher, so every
-way of starting the page gets it.
+The fix: override `server_bind` with a version that skips the lookup. The
+server never uses the name. The throwaway build patched
+`http.server.HTTPServer.server_bind` in its launcher, and with that patch the
+server bound in no measurable time.
+
+The override is not in `gui.py` yet. Adding it to `gui._Server` is the shell
+work's job. It belongs in `gui.py`, not in a launcher, so every way of starting
+the page gets it. Until it lands, a `.app` built from main stalls for 35 seconds
+before the page answers.
 
 ## Formats
 
@@ -217,7 +239,10 @@ outside the bundle too, so the freeze does not cause it.
 With a PulseAudio null sink running, and the system's own PortAudio and
 libsndfile removed, the bundle passes 18 of 18. The libraries it carries work.
 
-- Linux CI runs the bundle self-test with a null-sink sound server.
+- Rule for the release CI: run the Linux bundle self-test with a null-sink
+  sound server. Only the throwaway build's workflow does this today.
+- The main test suite on a Linux runner may hit the same `import sounddevice`
+  failure. The CI work should check, and start a null sink there if so.
 - A Linux desktop with no PulseAudio or PipeWire-pulse would hit the same
   problem. That is not tested on real hardware.
 

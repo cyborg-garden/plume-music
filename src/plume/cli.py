@@ -3307,6 +3307,17 @@ def _build_parser() -> argparse.ArgumentParser:
                         "select (the same measurement 'auto' makes) and why")
     p.set_defaults(func=cmd_doctor)
 
+    p = sub.add_parser(
+        "selfcheck", parents=[common],
+        help="run a simulated take from start to end and check this install or app has "
+             "everything a take needs; exits non-zero on a failure (opens no audio device)",
+    )
+    p.add_argument("--strict", action="store_true", default=False,
+                   help="count a missing optional part as a failure (always on in the app)")
+    p.add_argument("--out", default=None, metavar="FILE", help="also write the result as JSON here")
+    p.add_argument("--child", nargs="+", default=None, help=argparse.SUPPRESS)
+    p.set_defaults(func=lambda args: _import("plume.selfcheck").cmd(args))
+
     # ---- v1 live mode (SPEC-V1 section 8): sim / jam / listen / mind ----
     p = sub.add_parser(
         "sim", parents=[common],

@@ -2501,7 +2501,8 @@ def cmd_cue(args):
         pass
     try:
         resp = realtime.send_cue(args.text, at=args.at, ttl_bars=args.ttl_bars,
-                                 socket_path=args.socket, source=args.source)
+                                 socket_path=args.socket, source=args.source,
+                                 sender=args.sender)
     except realtime.RealtimeError as e:
         raise CliError(str(e)) from None
     socket_path = args.socket or realtime.default_socket_path()
@@ -3582,8 +3583,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--socket", default=None, metavar="PATH",
                    help="cue socket path (default: $PLUME_SOCKET or "
                         "<tmpdir>/plume-live.sock)")
-    p.add_argument("--source", default="cli", choices=("cli", "gui", "voice"),
-                   help="who is asking, for the take's cues.ndjson (default: cli)")
+    p.add_argument("--source", default="cli", choices=("cli", "gui", "voice", "agent"),
+                   help="which door the cue comes through, for the take's cues.ndjson "
+                        "(default: cli; a coding agent uses agent)")
+    p.add_argument("--from", dest="sender", default=None, metavar="NAME",
+                   help="the name to show as the sender, e.g. --from helper. A claim, "
+                        "not proof: any program can send any name")
     p.set_defaults(func=cmd_cue)
 
     # ---- v2.2: finding and ending a live session (SPEC-V2 section 5) ----

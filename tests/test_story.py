@@ -24,7 +24,7 @@ from story_fixtures import (ALL, EXPIRY_NOTE, POISON_CUES, held_cue, old_cue_new
 #: Fixed words in sentences ``record.translate`` wrote.  Their numbers are not bars.
 _FIXED = ("30 seconds",)
 _CLOCK_RE = re.compile(r"\b\d+:\d\d\b")
-_WHO_WORDS = ("You", "Another terminal", "Someone")
+_WHO_WORDS = ("You", "Another terminal", "An agent", "Someone")
 _INTENTS = {"next-phrase": "Queued for the next phrase.",
             "next-section": "Queued for the next section.",
             "next-bar": "Queued for the next bar.", "now": "Queued for the next bar."}
@@ -199,7 +199,9 @@ def check_facts(events: list[dict], fx: dict) -> None:
         if event["detail"] is not None and event["settled"] is None:
             detail = re.sub(r"^Bar \d+\. ", "", event["detail"])
             if cue_docs:
-                assert detail.startswith(f"{record._who(cue_docs[0].get('source'))} "), where
+                doc = cue_docs[0]
+                who = record._who(doc.get("source"), story.clean_sender(doc.get("sender")))
+                assert detail.startswith(f"{who} "), where
             else:
                 assert not detail.startswith(_WHO_WORDS), where
             for word in _CUE_WORDS[:-2]:        # the last two are also translate's own words
@@ -1027,7 +1029,13 @@ def test_the_same_input_tells_the_same_story_and_is_left_alone():
     ("\x1b[31mred", "[31mred"), ("dr‮um", "drum"), ("na​me", "name"),
     ("", None), ("   ", None), ("\x00\x07", None), (7, None), (None, None), (["Claude"], None),
     ("You", None), ("you", None), ("Someone", None), ("ANOTHER TERMINAL", None), ("I", None),
-    ("plume ", None), ("a  cue", None)])
+    ("plume ", None), ("a  cue", None), ("An agent", None),
+    # The guard reads through case, spacing, punctuation and look-alike letters.
+    ("Y.O.U", None), ("you!", None), ("-you-", None), ("Ｙｏｕ", None), ("Y\u043eu", None),
+    ("Yoú", None), ("y0u", None), ("S\u043emeone", None), ("pIume", None), ("p\u2060lume", None),
+    ("Another_Terminal", None), ("\u0391n agent", None), ("l", None),
+    # A name that only starts like one of them is a name, and keeps its own letters.
+    ("Youth", "Youth"), ("Agent", "Agent"), ("plumber", "plumber"), ("Ｈｅｌｐｅｒ", "Ｈｅｌｐｅｒ")])
 def test_a_sender_name_is_trimmed_printable_and_at_most_24_characters(claimed, shown):
     assert story.clean_sender(claimed) == shown
     if shown is not None:
@@ -1086,7 +1094,8 @@ def test_the_expiry_note_fixture_matches_what_the_form_writes():
 
 
 def test_the_module_is_pure():
-    """No file, device, network or clock: only record, the parser and the sound names."""
+    """No file, device, network or clock: only record, the parser, the sound names
+    and the sender rule."""
     tree = ast.parse(inspect.getsource(story))
     imported = set()
     for node in ast.walk(tree):
@@ -1094,5 +1103,5 @@ def test_the_module_is_pure():
             imported.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
             imported.add(f"{'.' * node.level}{node.module or ''}")
-    assert imported == {"__future__", ".", ".inputfx", ".mind"}
+    assert imported == {"__future__", ".", ".inputfx", ".mind", ".sender"}
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in ("open", "print")]

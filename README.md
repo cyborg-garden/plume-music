@@ -60,6 +60,7 @@ simulated takes, and only one Mac and one audio interface have been tried with p
 all, so other computers and other gear are untested. The test suite runs on macOS, Linux
 and Windows; live sound on Linux and Windows has not been tried yet. [docs/DIRECT-INPUT-TEST.md](docs/DIRECT-INPUT-TEST.md)
 says how to try it on real hardware.
+[docs/agents.md](docs/agents.md) is the page for steering a take from a coding agent.
 
 ## Live mode (v1: the sideman)
 

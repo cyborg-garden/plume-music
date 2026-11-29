@@ -1,9 +1,18 @@
 name: release
 
 # Builds Plume as a one-folder program on macOS (Apple Silicon), Windows and
-# Linux, packs each into an archive with a SHA-256 file, unpacks that archive
-# into a fresh folder and runs the self-check inside it (packaging/plume_selfcheck.py).
-# The archives are kept as workflow artifacts.
+# Linux, packs each with a SHA-256 file, and runs the self-check
+# (packaging/plume_selfcheck.py) inside what a player downloads:
+#
+# - macOS: Plume.app, signed ad-hoc with the hardened runtime and the mic
+#   entitlement (packaging/macsign.py), in a .dmg.  The check runs inside the
+#   app on the mounted image.
+# - Windows: a .zip with Plume.exe (no console, to double-click) and
+#   plume-cli.exe (console), unpacked into a fresh folder.
+# - Linux: a .tar.gz, unpacked into a fresh folder.
+#
+# Each carries a notices folder (packaging/notices.py).  The archives are kept
+# as workflow artifacts.
 #
 # Only a pushed v* tag goes further: the release job puts the archives that
 # passed on a draft GitHub Release.  A draft is seen by maintainers only, and
@@ -47,6 +56,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       PYTHONUTF8: "1"
+      # Named in the notices as where this build's source is.
+      PLUME_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
     defaults:
       run:
         shell: bash
@@ -95,7 +106,7 @@ jobs:
           echo "Archive name: plume-$label-$PLATFORM"
 
       # A fresh venv, wheels only, every library pinned: a pin that would need a
-      # compiler fails here.
+      # compiler fails here.  No imageio-ffmpeg: its ffmpeg does not ship.
       - name: Install with the pins
         run: |
           python -m venv .venv
@@ -104,7 +115,7 @@ jobs:
           echo "VENV_PY=$py" >> "$GITHUB_ENV"
           "$py" -m pip install --upgrade pip
           "$py" -m pip install --only-binary :all: -c packaging/constraints.txt \
-            numpy scipy soundfile sounddevice mido python-rtmidi onnxruntime "imageio-ffmpeg>=0.6.0,<0.7" \
+            numpy scipy soundfile sounddevice mido python-rtmidi onnxruntime \
             -r packaging/build-requirements.txt
           "$py" -m pip install --no-deps -e .
           "$py" -m pip list
@@ -114,9 +125,20 @@ jobs:
           "$VENV_PY" -m PyInstaller packaging/plume.spec --noconfirm --distpath dist --workpath build 2>&1 | tee build.log
           grep -q "Build complete" build.log
 
+      # Inside out, then the app with its entitlements.  Verified before it is packed.
+      - name: Sign the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          "$VENV_PY" packaging/macsign.py dist/Plume.app --entitlements packaging/entitlements.plist
+
       - name: Pack
         run: |
-          "$VENV_PY" packaging/archive.py pack dist/Plume --name "$NAME" --out release
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            "$VENV_PY" packaging/archive.py dmg dist/Plume.app --notices dist/Plume/notices \
+              --name "$NAME" --out release
+          else
+            "$VENV_PY" packaging/archive.py pack dist/Plume --name "$NAME" --out release
+          fi
           ls -l release
           cat release/*.sha256
 
@@ -128,33 +150,56 @@ jobs:
           sudo apt-get remove -y libportaudio2
           if ldconfig -p | grep portaudio > /dev/null; then echo "::error::a system PortAudio is still installed"; exit 1; fi
 
-      # The check runs on what a player downloads: the archive, unpacked into a
-      # new folder after its checksum is verified.
+      # The check runs on what a player downloads, after its checksum is
+      # verified: on macOS the app inside the mounted, read-only .dmg; elsewhere
+      # the archive unpacked into a new folder.
       - name: Self-check inside the unpacked archive
         run: |
           unset PLUME_ALLOW_AUDIO
-          archive=""
-          for f in release/*.tar.gz release/*.zip; do
-            if [ -f "$f" ]; then archive="$f"; fi
-          done
-          top="$("$VENV_PY" packaging/archive.py unpack "$archive" --into "$RUNNER_TEMP/unpacked")"
-          exe="$top/plume"
-          [ -x "$exe" ] || exe="$top/plume.exe"
-          "$exe" --selfcheck --ci --expect-ffmpeg=1 --out="release/$NAME.selfcheck.json"
+          extra=""
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            dmg="$("$VENV_PY" packaging/archive.py verify "release/$NAME.dmg")"
+            mnt="$RUNNER_TEMP/dmg"
+            mkdir -p "$mnt"
+            hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mnt"
+            echo "MOUNTED=$mnt" >> "$GITHUB_ENV"
+            [ -f "$mnt/notices/THIRD-PARTY-NOTICES.txt" ] || { echo "::error::no notices on the image"; exit 1; }
+            [ -L "$mnt/Applications" ] || { echo "::error::no Applications link on the image"; exit 1; }
+            codesign --verify --deep --strict "$mnt/Plume.app"
+            exe="$mnt/Plume.app/Contents/MacOS/plume"
+            extra="--expect-app"
+          else
+            archive=""
+            for f in release/*.tar.gz release/*.zip; do
+              if [ -f "$f" ]; then archive="$f"; fi
+            done
+            top="$("$VENV_PY" packaging/archive.py unpack "$archive" --into "$RUNNER_TEMP/unpacked")"
+            [ -f "$top/notices/THIRD-PARTY-NOTICES.txt" ] || { echo "::error::no notices in the archive"; exit 1; }
+            exe="$top/plume"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              exe="$top/plume-cli.exe"
+              [ -f "$top/Plume.exe" ] || { echo "::error::no Plume.exe in the archive"; exit 1; }
+            fi
+          fi
+          echo "CHECK_EXE=$exe" >> "$GITHUB_ENV"
+          "$exe" --selfcheck --ci --expect-ffmpeg=0 $extra --out="release/$NAME.selfcheck.json"
 
-      - name: doctor, from the unpacked archive (informational)
-        if: always()
+      - name: doctor, from the same copy (informational)
+        if: always() && env.CHECK_EXE != ''
         continue-on-error: true
         run: |
           unset PLUME_ALLOW_AUDIO
-          for top in "$RUNNER_TEMP"/unpacked/*/; do exe="${top}plume"; done
-          [ -x "$exe" ] || exe="$exe.exe"
-          "$exe" doctor
+          "$CHECK_EXE" doctor
+
+      - name: Detach the image (macOS)
+        if: always() && env.MOUNTED != ''
+        run: hdiutil detach "$MOUNTED" || hdiutil detach -force "$MOUNTED"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: ${{ env.NAME }}
           path: |
+            release/*.dmg
             release/*.tar.gz
             release/*.zip
             release/*.sha256
@@ -192,5 +237,5 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$REPO" --draft --verify-tag \
             --title "Plume $TAG" \
-            --notes "Unsigned builds for macOS (Apple Silicon), Windows and Linux. Each archive has a .sha256 file next to it." \
-            *.tar.gz *.zip *.sha256
+            --notes "Builds for macOS (Apple Silicon, ad-hoc signed), Windows and Linux, not signed with a developer certificate. Each file has a .sha256 file next to it." \
+            *.dmg *.tar.gz *.zip *.sha256

@@ -25,13 +25,18 @@
       <button id="theme-day" type="button" aria-pressed="false">Day</button>
       <button id="theme-night" type="button" aria-pressed="false">Night</button>
     </span>
+    <button id="quit" class="navlink" type="button" hidden>Quit Plume</button>
   </header>
+
+  <p id="quit-note" class="note warn" role="status" hidden></p>
 
   <p id="keep-error" class="note warn" role="status" hidden></p>
 
   <main id="problem" hidden tabindex="-1">
     <h1 id="problem-title"></h1>
     <p id="problem-text"></p>
+    <button id="problem-reopen" class="solid" type="button" hidden>Open a new Plume tab</button>
+    <p id="problem-note" class="note" role="status" hidden></p>
   </main>
 
   <main id="home" hidden tabindex="-1">

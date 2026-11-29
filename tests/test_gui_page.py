@@ -3435,3 +3435,67 @@ def test_an_instrument_that_did_not_reach_the_bridge_is_said_and_put_back(tmp_pa
         $('set-instrument').value = 'bass'; $('set-instrument').fire('change'); await page.settle();
         return {{ ...{INSTRUMENT}, note: $('settings-note').textContent }};""")
     assert out["value"] == "" and out["note"]
+
+
+# ---------------------------------------------------------------------- the app shell
+
+QUIT_LOOK = """{ screen: page.screen(), quit: !$('quit').hidden, label: $('quit').textContent,
+    note: $('quit-note').hidden ? '' : $('quit-note').textContent, title: $('problem-title').textContent,
+    text: $('problem-text').textContent, quits: page.quit || 0 }"""
+
+
+def test_quit_is_only_on_an_apps_page(tmp_path, docs):
+    assert run_page(tmp_path, docs, f"return {QUIT_LOOK};")["quit"] is False
+    assert run_page(tmp_path, docs, f"return {QUIT_LOOK};", app=True)["quit"] is True
+
+
+def test_quit_with_nothing_running_closes_plume_and_says_so(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        $('quit').click(); await page.settle();
+        await page.poll();                 // a late look at the bridge must not paint over it
+        location.hash = '#/takes'; page.fireWindow('hashchange'); await page.settle();
+        return {QUIT_LOOK};""", app=True)
+    assert out["quits"] == 1 and out["screen"] == "problem"
+    assert out["title"] == "Plume has closed." and "stay on this computer" in out["text"]
+    assert out["quit"] is False
+
+
+def test_quit_during_a_take_asks_once_first(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        $('quit').click(); await page.settle();
+        const first = {QUIT_LOOK};
+        $('quit').click(); await page.settle();
+        return {{ first, then: {QUIT_LOOK} }};""", app=True, live={"state": "playing"}, address="", stored=KEY)
+    assert out["first"]["quits"] == 0 and "stops it" in out["first"]["note"]
+    assert out["first"]["label"] == "Stop the take and quit"
+    assert out["then"]["quits"] == 1 and out["then"]["title"] == "Plume has closed."
+
+
+def test_a_tab_with_no_key_can_open_a_fresh_plume_tab(tmp_path, docs):
+    out = run_page(tmp_path, docs, """
+        const before = { screen: page.screen(), title: $('problem-title').textContent, offer: !$('problem-reopen').hidden };
+        $('problem-reopen').click(); await page.settle();
+        const asked = page.calls.filter((c) => c.path === '/api/reopen');
+        return { before, asked: asked.length, key: asked[0] && asked[0].key || null,
+                 note: $('problem-note').textContent, offer: !$('problem-reopen').hidden };""",
+                   address="", keyless="refused")
+    assert out["before"] == {"screen": "problem", "title": "This tab has no key.", "offer": True}
+    assert out["asked"] == 1 and out["key"] is None
+    assert "new tab" in out["note"] and out["offer"] is False
+
+
+def test_a_fresh_tab_that_cannot_open_says_what_to_do_instead(tmp_path, docs):
+    out = run_page(tmp_path, docs, """
+        $('problem-reopen').click(); await page.settle();
+        return $('problem-note').textContent;""", address="", keyless="refused", reopens=False)
+    assert "open Plume again" in out
+
+
+def test_a_plume_with_no_browser_stops_offering_a_fresh_tab(tmp_path, docs):
+    """Under --no-open the bridge can never open a tab, so the button goes, and says why."""
+    out = run_page(tmp_path, docs, """
+        $('problem-reopen').click(); await page.settle();
+        return { note: $('problem-note').textContent, offer: !$('problem-reopen').hidden };""",
+                   address="", keyless="refused", reopens="none")
+    assert out["offer"] is False
+    assert "cannot open a tab" in out["note"] and "open Plume again" in out["note"]

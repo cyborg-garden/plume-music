@@ -3657,6 +3657,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser(
+        "app", parents=[common],
+        help="open Plume as an app in your browser, or the one already open. Quit is on its "
+             "page. It opens no device and starts nothing until you click Start",
+    )
+    p.add_argument("--takes", default=None, metavar="DIR",
+                   help="folder of take folders for the shelf (default: ~/Music/Plume)")
+    p.set_defaults(func=lambda args: _import("plume.app").command(args))
+
+    p = sub.add_parser(
         "sessions", parents=[common],
         help="list running live sessions: pid, role, style, uptime, how to stop",
         epilog=_session_record_table(),

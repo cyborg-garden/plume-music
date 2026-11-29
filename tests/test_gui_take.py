@@ -620,6 +620,44 @@ def test_a_refused_start_leaves_the_last_take_where_it_was(rig, runner):
     assert runner.live()["state"] == "done"
 
 
+def _owner_note(rig):
+    return guitake.read_take_owner(
+        guitake.takes_running_dir(rig.state_dir / "take.log") / f"{rig.proc.pid}.json")
+
+
+def test_each_take_notes_which_bridge_started_it_until_it_ends(rig, runner):
+    """So a launch after a crash can find a take whose bridge has gone, and end it."""
+    runner.start({})
+    assert _owner_note(rig) == {"bridge": os.getpid(), "pid": rig.proc.pid,
+                                "folder": str(rig.folder), "stop_asked": False}
+    rig.open_stream()
+    runner.tick()
+    rig.hit_first_bar()
+    rig.die(0)
+    runner.tick()
+    assert _owner_note(rig) is None
+    assert list(guitake.takes_running_dir(rig.state_dir / "take.log").iterdir()) == []
+
+
+def test_a_take_asked_to_stop_says_so_in_its_note(rig):
+    release = threading.Event()
+    runner = rig.runner(stopper=lambda rec: release.wait(5))
+    runner.start({})
+    try:
+        runner.stop()
+        assert _owner_note(rig)["stop_asked"] is True
+    finally:
+        release.set()
+
+
+def test_a_note_that_cannot_be_written_does_not_stop_the_take(rig, runner, monkeypatch):
+    def refuse(path, doc):
+        raise OSError("no room")
+
+    monkeypatch.setattr(guitake, "write_private_atomic", refuse)
+    assert runner.start({})["state"] == "starting"
+
+
 def test_a_new_start_after_a_finished_one_is_a_new_folder(rig, runner):
     runner.start({})
     rig.open_stream()

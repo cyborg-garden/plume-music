@@ -46,6 +46,7 @@ import math
 import secrets
 import shutil
 import socket
+import socketserver
 import stat
 import sys
 import signal
@@ -70,7 +71,12 @@ GET_ROUTES = ("/", "/auth", "/static/{name}", "/api/session", "/api/takes",
               "/api/guide", "/api/take/{id}/video", "/api/take/{id}/video/preview")
 POST_OPS = frozenset({"keep", "rename", "start", "stop", "cue", "setup/listen", "setup/answer",
                       "setup/cancel", "setup/reset", "style", "midi", "instrument", "reveal", "video/place", "video/cancel",
-                      "video/show"})
+                      "video/show", "quit", "reopen"})
+#: The one POST a tab without its page key may send.  It asks the bridge to open a fresh tab of
+#: its own in the default browser, so the new link goes to the browser, never to the asker.
+KEYLESS_OPS = frozenset({"reopen"})
+#: The least time between two of those, so nothing can fill a screen with tabs.
+REOPEN_GAP_S = 3.0
 #: The one POST whose body is not JSON: a video, as its own bytes, for the take named.
 UPLOAD_ROUTE = "/api/video/{id}"
 
@@ -1319,7 +1325,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _require_session(self) -> str:
         csrf = self._session()
         if csrf is None:
-            raise _Refused(401, "no session. Run 'plume gui url' for a new link.")
+            raise _Refused(401, f"no session. {self.gui.relink}")
         return csrf
 
     def _require_page_key(self, csrf: str, *, query: str | None = None) -> None:
@@ -1329,7 +1335,7 @@ class _Handler(BaseHTTPRequestHandler):
             values = parse_qs(query, keep_blank_values=True).get("k", [])
             sent = values[0] if len(values) == 1 else None
         if sent is None or not hmac.compare_digest(sent.encode(), csrf.encode()):
-            raise _Refused(401, "no session. Run 'plume gui url' for a new link.")
+            raise _Refused(401, f"no session. {self.gui.relink}")
 
     # -- routing
 
@@ -1412,7 +1418,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._require_page_key(csrf, query=parts.query if found or preview else None)
         if path == "/api/session":
             self.route = "/api/session"
-            self._json({"csrf": self._session(), "open_take": self.gui.library.pinned_id()})
+            self._json({"csrf": self._session(), "open_take": self.gui.library.pinned_id(),
+                        "app": self.gui.app})
             return
         if path == "/api/takes":
             self.route = "/api/takes"
@@ -1481,7 +1488,7 @@ class _Handler(BaseHTTPRequestHandler):
         if ctype != wanted:
             raise _Refused(415, f"content type must be {wanted}")
         sent = self.headers.get("X-Plume-Token") or ""
-        if not hmac.compare_digest(sent.encode(), csrf.encode()):
+        if op not in KEYLESS_OPS and not hmac.compare_digest(sent.encode(), csrf.encode()):
             raise _Refused(403, "bad token")
         if upload:
             self._video_upload(upload.group(1), parts.query)
@@ -1506,8 +1513,30 @@ class _Handler(BaseHTTPRequestHandler):
             self._show_files(body)
         elif op.startswith("video/"):
             self._video_op(op, body)
+        elif op in ("quit", "reopen"):
+            self._shell_op(op, body)
         else:
             self._take_op(op, body)
+
+    def _shell_op(self, op: str, body: dict) -> None:
+        """Quit, from the page of an app, and a fresh tab for a tab that has lost its key."""
+        if body:
+            raise _Refused(400, "body must be empty")
+        if op == "quit":
+            if not self.gui.app:
+                raise _Refused(404, "not found")
+            # The take first, so the page can say how it ended.  Then the answer, and only
+            # then the app is asked to close: it may be gone before a later answer is sent.
+            stopped = self.gui.takes.shutdown()
+            self._json({"quitting": True, "stopped": stopped})
+            self.gui.quit()
+            return
+        if not self.gui.can_reopen:
+            # Not a refusal to try again: this bridge has no browser to open a tab in.
+            raise _Refused(404, "not found")
+        if not self.gui.reopen():
+            raise _Refused(409, "Plume could not open a new tab.")
+        self._json({"opened": True})
 
     def _setup_view(self, query: str) -> None:
         values = parse_qs(query, keep_blank_values=True).get("device", [])
@@ -1701,8 +1730,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self._session() is not None:
             self._send(303, headers={"Location": "/"})
             return
-        raise _Refused(403, "That link was already used or is not valid. "
-                            "Run 'plume gui url' for a new one.")
+        raise _Refused(403, f"That link was already used or is not valid. {self.gui.relink}")
 
     def _static(self, name: str) -> None:
         try:
@@ -1890,6 +1918,12 @@ class _Server(ThreadingHTTPServer):
     allow_reuse_address = False
     gui: "GuiServer"
 
+    def server_bind(self):
+        # The stdlib's HTTP bind also looks up this host's name, which inside a macOS app
+        # bundle can take 35 seconds.  Nothing here uses the name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def handle_error(self, request, client_address):  # noqa: ARG002
         # The stdlib prints a traceback, which can hold the request path.
         self.gui.log("? ? 500")
@@ -1900,7 +1934,10 @@ class GuiServer:
 
     def __init__(self, *, roots=(), pinned=None, log=None, write_state: bool = True,
                  spawner=None, lister=None, sessions=None, stopper=None, revealer=None,
-                 ffmpeg=None, **take_options):
+                 ffmpeg=None, on_quit=None, opener=None, **take_options):
+        """``on_quit`` makes this an app's bridge: its page offers Quit, which calls it.  It must
+        not block; whoever runs the app stops the take and closes this.  ``opener`` takes a URL
+        and opens it in the default browser, for a tab that has lost its key."""
         self.library = Library(roots, pinned, ffmpeg)
         self.library.log = lambda line: self.log(line)
         #: ``(folder, file name or None)``: opens the system's file manager.  Tests pass a fake.
@@ -1923,6 +1960,41 @@ class GuiServer:
         self.host = ""
         self.origin = ""
         self.cookie_name = ""
+        self._on_quit = on_quit
+        self._opener = opener
+        self._reopened_at = -math.inf
+
+    @property
+    def app(self) -> bool:
+        return self._on_quit is not None
+
+    @property
+    def relink(self) -> str:
+        """How to get a new link, in the words of whoever started this bridge."""
+        return "Open Plume again for a new link." if self.app else "Run 'plume gui url' for a new link."
+
+    def quit(self) -> None:
+        if self._on_quit is not None:
+            self._on_quit()
+
+    @property
+    def can_reopen(self) -> bool:
+        """Whether this bridge can open a tab at all: not one started with ``--no-open``."""
+        return self._opener is not None
+
+    def reopen(self) -> bool:
+        """Open a fresh tab of this page in the default browser.  False if it could not."""
+        if self._opener is None:
+            return False
+        with self._lock:
+            now = time.monotonic()
+            if now - self._reopened_at < REOPEN_GAP_S:
+                return False
+            self._reopened_at = now
+        try:
+            return bool(self._opener(self.first_url()))
+        except Exception:  # noqa: BLE001 - a browser that will not start is a refusal, not a crash
+            return False
 
     # -- lifecycle
 
@@ -2022,6 +2094,16 @@ def default_library() -> Path:
     return Path.home() / "Music" / "Plume"
 
 
+def open_in_browser(url: str) -> bool:
+    """The default browser, on any system.  False when there is none to open."""
+    import webbrowser  # noqa: PLC0415
+
+    try:
+        return bool(webbrowser.open(url))
+    except webbrowser.Error:
+        return False
+
+
 class _Closing(BaseException):
     """SIGTERM, SIGHUP or SIGBREAK: leave the same way Ctrl-C does."""
 
@@ -2075,14 +2157,15 @@ def serve(*, take=None, takes=None, open_browser: bool = True, wait=None, **serv
             raise GuiError(f"{take} is not a take folder (no session.json, decisions.ndjson, "
                            "ending.json or human.wav in it).")
     roots = [Path(takes) if takes is not None else default_library()]
+    if open_browser:
+        # A tab that has lost its key can then ask for a fresh one, in the same browser.
+        server_options.setdefault("opener", open_in_browser)
     server = GuiServer(roots=roots, pinned=pinned, **server_options).start()
     previous = _catch_closing_signals()
     try:
         opened = False
         if open_browser:
-            import webbrowser  # noqa: PLC0415
-
-            opened = webbrowser.open(server.first_url())
+            opened = open_in_browser(server.first_url())
         if opened:
             write("plume gui is open in your browser. It starts nothing until you click Start.")
             write("Lost the page? 'plume gui url' prints a new link. Ctrl-C here to quit.")

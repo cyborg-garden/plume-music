@@ -601,6 +601,8 @@ FLAGS = {
 VERBS = {"jam": ["jam"], "lead": ["lead", "lofi at 90 bpm"],
          "lead-tap": ["lead", "lofi at 90 bpm", "--tap-start"],
          "voice": ["voice", "lofi"]}
+#: Verbs that play nothing themselves, so they need no consent and must open nothing.
+QUIET_VERBS = {"app": ["app"]}
 
 
 def command(verb, flags):
@@ -664,6 +666,24 @@ class TestConsent:
             assert cli.main(["calibrate"]) != 0
         assert "refusing to play live audio" in capsys.readouterr().err
         assert not sd.streams
+
+    @pytest.mark.parametrize("verb", QUIET_VERBS)
+    def test_a_verb_that_plays_nothing_needs_no_consent_and_opens_nothing(self, verb, monkeypatch, capsys,
+                                                                          tmp_path, plume_registry,
+                                                                          nothing_started):
+        """The app's page starts nothing until a click on Start, so opening it asks for nothing."""
+        from plume import app as plume_app
+        from plume import gui
+        monkeypatch.delenv(realtime.AUDIO_CONSENT_ENV, raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+        monkeypatch.setenv(gui.STATE_DIR_ENV, str(tmp_path / "state"))
+        monkeypatch.setattr(gui, "open_in_browser", lambda url: True)
+        monkeypatch.setattr(plume_app.App, "wait", lambda self, timeout=None: True)
+        sd, mido = fake_audio(None), FakeMido()
+        with patched_module("sounddevice", sd), patched_module("mido", mido):
+            assert cli.main([*QUIET_VERBS[verb], "--takes", str(tmp_path)]) == 0
+        assert "refusing" not in capsys.readouterr().err
+        assert not nothing_started and not sd.streams and not mido.ports
 
     def test_listing_ports_needs_no_consent_and_opens_nothing(self, monkeypatch, capsys):
         monkeypatch.delenv(realtime.AUDIO_CONSENT_ENV, raising=False)

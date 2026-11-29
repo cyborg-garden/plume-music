@@ -239,7 +239,38 @@ def test_the_line_on_home_says_what_start_will_use(tmp_path):
 def test_a_tab_with_no_key_is_told_why_and_how_to_get_one(tmp_path):
     words = run_js(tmp_path, "session", body="return session.lostWords(false);")
     assert "session" not in words["title"].lower()
-    assert "tab" in words["text"] and "open Plume again" in words["text"]
+    assert "tab" in words["text"] and "new Plume tab" in words["text"]
+    assert words["reopen"] is True
+
+
+def test_a_stale_key_is_not_offered_a_tab_it_could_not_use(tmp_path):
+    assert run_js(tmp_path, "session", body="return session.lostWords(true);")["reopen"] is False
+
+
+def test_a_tab_that_could_not_be_opened_falls_back_to_opening_plume_again(tmp_path):
+    words = run_js(tmp_path, "session", body="return [session.reopenWords(true), session.reopenWords(false)];")
+    assert "close this one" in words[0]
+    assert "open Plume again" in words[1]
+
+
+def test_a_plume_that_cannot_open_tabs_is_not_asked_again(tmp_path):
+    words = run_js(tmp_path, "session", body="return session.reopenWords(false, false);")
+    assert "cannot open a tab" in words and "Go back to the tab" in words
+
+
+@pytest.mark.parametrize("running,armed,send", [(False, False, True), (False, True, True),
+                                                (True, False, False), (True, True, True)])
+def test_quit_asks_once_before_it_stops_a_running_take(tmp_path, running, armed, send):
+    step = run_js(tmp_path, "session", body=f"return session.quitStep({json.dumps(running)}, {json.dumps(armed)});")
+    assert step["send"] is send
+    if not send:
+        assert "stops" in step["note"] and "quit" in step["label"]
+
+
+def test_the_closed_page_says_where_the_takes_are(tmp_path):
+    words = run_js(tmp_path, "session", body="return [session.closedWords(true), session.closedWords(false)];")
+    assert all("Plume has closed" in w["title"] and "stay on this computer" in w["text"] for w in words)
+    assert "still ending" in words[1]["text"] and "still ending" not in words[0]["text"]
 
 
 def test_a_stale_key_is_told_why_and_how_to_get_one(tmp_path):

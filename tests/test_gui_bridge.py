@@ -452,9 +452,11 @@ def test_the_route_table_is_exactly_what_the_page_needs():
                               "/api/take/{id}", "/api/take/{id}/audio/{track}",
                               "/api/home", "/api/live", "/api/setup", "/api/guide",
                               "/api/take/{id}/video", "/api/take/{id}/video/preview")
-    assert sorted(gui.POST_OPS) == ["cue", "instrument", "keep", "midi", "rename", "reveal", "setup/answer", "setup/cancel",
-                                    "setup/listen", "setup/reset", "start", "stop", "style",
-                                    "video/cancel", "video/place", "video/show"]
+    assert sorted(gui.POST_OPS) == ["cue", "instrument", "keep", "midi", "quit", "rename", "reopen", "reveal",
+                                    "setup/answer", "setup/cancel", "setup/listen", "setup/reset", "start", "stop",
+                                    "style", "video/cancel", "video/place", "video/show"]
+    # Only one of them works without the page key, and all it can do is open a tab.
+    assert gui.KEYLESS_OPS == frozenset({"reopen"})
     # One more POST, the only one whose body is not JSON: a video, for a take.
     assert gui.UPLOAD_ROUTE == "/api/video/{id}"
 

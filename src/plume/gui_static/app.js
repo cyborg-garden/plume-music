@@ -6,7 +6,7 @@
    cannot press them. */
 import { clearStones, cssVar, queueStone, rng, stonesIdle, tok } from '/static/stone.js';
 import { audioTime, axisSpans, axisTime, axisX, hitBoxes, lineSpans, nextIndex, takeTime } from '/static/layout.js';
-import { lostWords, pinnedRoute, routeOf } from '/static/session.js';
+import { closedWords, lostWords, pinnedRoute, quitStep, reopenWords, routeOf } from '/static/session.js';
 import { pageTitle, parseGuide, renderGuide } from '/static/guide.js';
 import { isWorking, placeWords, videoView } from '/static/video.js';
 import { BAND_IN_INPUT_LINE, BAND_IN_MIC_LINE, DIRECT_LINE, FADING_LINE, NO_ENDING, ROOM_END_LINE, PHONES_OUTPUT_LINE, ROOM_OUTPUT_LINE, SEND_LINE, WIRELESS_LINE, askingLine, bandInInput, bandInMic, countWords, delayLine, endLine, endedNote, isFading, isRunning, keyLine, landing, meterShare, movedOutput, routeLine, sendDelayLine, settledLine, setupTrouble, setupView, signView, stageWords, styleName, watchEnding, youView } from '/static/live.js';
@@ -19,7 +19,8 @@ const S = { csrf: '', take: null, selected: null, roastOn: true, screen: 'loadin
   trackButtons: {}, track: null, audioOn: false, seekTo: null, axis: null, frame: 0, scrub: null,
   home: null, homeTurn: 0, homeNote: '', settingsNote: '', form: { device: null, channel: null },
   setup: null, setupTurn: 0, listening: false, listenSlow: false, answering: false, ending: NO_ENDING,
-  guide: null, videos: {}, videoTurns: {}, videoTimers: {}, videoSending: null, dropping: false };
+  guide: null, videos: {}, videoTurns: {}, videoTimers: {}, videoSending: null, dropping: false,
+  app: false, closed: false, quitArmed: false, quitting: false };
 
 function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function save(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } }
@@ -75,6 +76,8 @@ function metaOf(t) {
 }
 
 function setScreen(name) {
+  /* Once Plume has closed, nothing it could show is true any more. */
+  if (S.closed && name !== 'problem') return;
   if (S.screen === 'setup' && name !== 'setup') leaveSetup();
   if (S.screen === 'settings' && name !== 'settings') S.settingsNote = '';
   S.screen = name;
@@ -92,6 +95,7 @@ function busy(on) {
   else $('busy').hidden = true;
 }
 function problem(err) {
+  if (S.closed) return;
   busy(false);
   setScreen('problem');
   const lost = err && err.status === 401 ? lostWords(!!S.csrf) : null;
@@ -99,6 +103,82 @@ function problem(err) {
   $('problem-text').textContent = lost
     ? lost.text
     : 'The take may have moved. If Plume has closed, open it again. Your takes stay on this computer either way.';
+  $('problem-reopen').hidden = !(lost && lost.reopen);
+  $('problem-reopen').disabled = false;
+  $('problem-note').hidden = true;
+}
+
+/* A tab with no key asks Plume for a fresh tab. The new link goes to the browser, not to this tab. */
+async function reopen() {
+  $('problem-reopen').disabled = true;
+  let answer = null;
+  try {
+    const r = await fetch('/api/reopen', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    answer = { ok: r.ok, status: r.status };
+  } catch (e) { answer = null; }
+  const opened = !!(answer && answer.ok);
+  // 404: this Plume has no browser to open a tab in, so the button could never work.
+  const canOpen = !(answer && answer.status === 404);
+  $('problem-note').textContent = reopenWords(opened, canOpen);
+  $('problem-note').hidden = false;
+  $('problem-reopen').hidden = opened || !canOpen;
+  $('problem-reopen').disabled = false;
+}
+
+/* ------------------------------------------------------------------ quit */
+
+function quitNote(text) {
+  $('quit-note').textContent = text;
+  $('quit-note').hidden = !text;
+}
+let quitTimer = 0;
+function disarmQuit() {
+  clearTimeout(quitTimer);
+  S.quitArmed = false;
+  if (!S.quitting) { $('quit').textContent = 'Quit Plume'; quitNote(''); }
+}
+async function quitPlume() {
+  if (S.quitting || S.closed) return;
+  const step = quitStep(isRunning(S.live), S.quitArmed);
+  if (!step.send) {
+    S.quitArmed = true;
+    $('quit').textContent = step.label;
+    quitNote(step.note);
+    clearTimeout(quitTimer);
+    quitTimer = setTimeout(disarmQuit, 8000);
+    return;
+  }
+  clearTimeout(quitTimer);
+  S.quitting = true;
+  $('quit').disabled = true;
+  $('quit').textContent = step.label;
+  quitNote(isRunning(S.live) ? 'Stopping the take, then closing Plume.' : '');
+  busy(true);
+  let answer = null;
+  try { answer = await send('quit', {}); } catch (e) { answer = null; }
+  busy(false);
+  S.quitting = false;
+  $('quit').disabled = false;
+  if (answer && answer.status === 401) { disarmQuit(); problem(answer); return; }
+  if (!answer || !answer.ok) {
+    disarmQuit();
+    quitNote('Plume did not quit. Try again.');
+    return;
+  }
+  closed(answer.doc ? answer.doc.stopped : null);
+}
+function closed(stopped) {
+  stopAudio();
+  setScreen('problem');
+  S.closed = true;
+  const words = closedWords(stopped);
+  $('problem-title').textContent = words.title;
+  $('problem-text').textContent = words.text;
+  $('problem-reopen').hidden = true;
+  $('problem-note').hidden = true;
+  $('quit').hidden = true;
+  quitNote('');
 }
 
 /* ------------------------------------------------------------------ the record */
@@ -1746,6 +1826,8 @@ $('nav-takes').addEventListener('click', goShelf);
     if ($(list[to].id)) $(list[to].id).focus();
   });
   ['day', 'night'].forEach(function (n) { $('theme-' + n).addEventListener('click', function () { setTheme(n); }); });
+  $('quit').addEventListener('click', quitPlume);
+  $('problem-reopen').addEventListener('click', reopen);
   $('keep').addEventListener('click', function () { setKept(!S.take.kept); });
   $('show-files').addEventListener('click', showFiles);
   $('video-sound').checked = load('plume-video-sound') !== 'off';
@@ -1789,6 +1871,9 @@ $('nav-takes').addEventListener('click', goShelf);
   reflectTheme();
   let session;
   try { session = await api('/api/session'); } catch (err) { problem(err); return; }
+  /* Only an app's page has Quit: a bridge someone runs themselves is theirs to end. */
+  S.app = !!session.app;
+  $('quit').hidden = !S.app;
   /* A reload finds the take it left, and never starts a second one. */
   try { S.live = await api('/api/live'); } catch (err) { if (err.status === 401) { problem(err); return; } }
   const pinned = pinnedRoute(S.cameByLink, session.open_take, location.hash);

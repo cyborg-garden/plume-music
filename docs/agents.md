@@ -97,7 +97,7 @@ The name is a claim. Any program on the machine can send any name, so it is
 useful for following a take and proves nothing about who sent a cue. plume keeps
 it to 24 printable characters, and turns down a name that reads as one of its own
 words for a sender, such as "You" or "plume", in any case, spacing, punctuation or
-look-alike letters. A cue with a turned-down name still goes in, with no name.
+common look-alike letters from other scripts. A cue with a turned-down name still goes in, with no name.
 
 A take from an older plume still takes a cue sent with `--from` or
 `--source agent`. It shows no name, and calls the sender "Someone" when the door

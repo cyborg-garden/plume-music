@@ -30,12 +30,33 @@ _LOOK_ALIKES = str.maketrans({
     "х": "x", "ѕ": "s", "ԁ": "d", "ԛ": "q", "ԝ": "w", "ӏ": "i", "һ": "h", "ү": "y",
     # Greek
     "α": "a", "β": "b", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p",
-    "τ": "t", "υ": "u", "χ": "x", "μ": "u", "ς": "s", "σ": "o",
+    "τ": "t", "χ": "x", "μ": "u", "ς": "s", "σ": "o", "γ": "y",
+    # Latin small capitals
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ɢ": "g", "ʜ": "h", "ɪ": "i",
+    "ᴊ": "j", "ᴋ": "k", "ʟ": "i", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r",
+    "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
+    # Cherokee (casefold leaves the capitals)
+    "Ꭺ": "a", "Ᏼ": "b", "Ꮯ": "c", "Ꭼ": "e", "Ꮐ": "g", "Ꮋ": "h", "Ꭵ": "i", "Ꭻ": "j",
+    "Ꮶ": "k", "Ꮮ": "i", "Ꮇ": "m", "Ꮎ": "o", "Ꮲ": "p", "Ꮪ": "s", "Ꭲ": "t", "Ꮩ": "v",
+    "Ꮃ": "w", "Ꭹ": "y", "Ꮓ": "z",
+    # Lisu
+    "ꓮ": "a", "ꓐ": "b", "ꓚ": "c", "ꓓ": "d", "ꓰ": "e", "ꓝ": "f", "ꓖ": "g", "ꓧ": "h",
+    "ꓲ": "i", "ꓙ": "j", "ꓗ": "k", "ꓡ": "i", "ꓟ": "m", "ꓠ": "n", "ꓳ": "o", "ꓑ": "p",
+    "ꓣ": "r", "ꓢ": "s", "ꓔ": "t", "ꓴ": "u", "ꓦ": "v", "ꓪ": "w", "ꓫ": "x", "ꓬ": "y",
+    "ꓜ": "z",
+    # NKo
+    "ߋ": "o",
     # Latin letters that read as others
     "ı": "i", "ȷ": "j", "ł": "i", "ø": "o", "đ": "d", "ħ": "h",
     # A lower-case L reads as a capital I, and so does a one
     "l": "i", "1": "i", "0": "o",
 })
+
+
+#: Letters that read as more than one Latin letter.  A Greek capital upsilon
+#: looks like a "Y", but casefold makes it the small upsilon, which looks like
+#: a "u".  The key keeps these as they are, and the match tries every reading.
+_AMBIGUOUS = {"υ": "uy"}
 
 
 def _key(text: str) -> str:
@@ -51,9 +72,15 @@ def _key(text: str) -> str:
 _OWN_KEYS = frozenset(_key(word) for word in OWN_WORDS)
 
 
+def _reads_as(key: str, own: str) -> bool:
+    return len(key) == len(own) and all(
+        a == b or b in _AMBIGUOUS.get(a, "") for a, b in zip(key, own))
+
+
 def is_own_word(name: str) -> bool:
     """True when ``name`` reads as one of :data:`OWN_WORDS`."""
-    return _key(name) in _OWN_KEYS
+    key = _key(name)
+    return key in _OWN_KEYS or any(_reads_as(key, own) for own in _OWN_KEYS)
 
 
 def clean_sender(value) -> str | None:

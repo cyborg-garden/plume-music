@@ -132,6 +132,7 @@ def test_a_named_sender_is_named_whichever_door_it_used(source):
 
 
 @pytest.mark.parametrize("claimed", ["You", "YOU.", "Ｙｏｕ", "Y\u043eu", "plume!", "another-terminal",
+                                     "\u03a5OU", "\u03a5ou", "\u028fou", "\u1d18\u029f\u1d1c\u1d0d\u1d07",
                                      "", 7, ["helper"], None])
 def test_a_sender_that_passes_as_one_of_plumes_words_is_not_named(claimed):
     rows = song(40, cues={32: landed("busier")})

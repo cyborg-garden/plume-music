@@ -294,10 +294,14 @@ A sender names itself. Nothing checks the name.
 - At most 24 characters.
 - A name that reads as one of plume's own words ("You", "I", "Someone",
   "Another terminal", "An agent", "plume", "a cue") counts as no name. The check
-  folds the name first: NFKC, accents dropped, letter case folded, look-alike
-  letters from other scripts mapped to Latin ones, and everything but letters
-  and digits dropped. "Y.O.U", "Ｙｏｕ" and a "You" spelled with a Cyrillic "о"
-  all count as no name. The name shown keeps its own letters.
+  folds the name first: NFKC, accents dropped, letter case folded, common
+  look-alike letters (Cyrillic, Greek, Latin small capitals, Cherokee, Lisu)
+  mapped to Latin ones, and everything but letters and digits dropped. A letter
+  with two readings, such as the Greek upsilon ("Y" as a capital, "u" once case
+  is folded), matches either. "Y.O.U", "Ｙｏｕ", "ΥOU" with a Greek "Υ" and a
+  "You" spelled with a Cyrillic "о" all count as no name. The map is kept by
+  hand, so a rare look-alike can still get through; the name stays a claim. The
+  name shown keeps its own letters.
 - The socket cleans the name before the cue log holds it, and every reader
   cleans it again. `src/plume/sender.py` holds the one rule.
 

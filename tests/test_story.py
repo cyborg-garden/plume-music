@@ -1034,6 +1034,12 @@ def test_the_same_input_tells_the_same_story_and_is_left_alone():
     ("Y.O.U", None), ("you!", None), ("-you-", None), ("Ｙｏｕ", None), ("Y\u043eu", None),
     ("Yoú", None), ("y0u", None), ("S\u043emeone", None), ("pIume", None), ("p\u2060lume", None),
     ("Another_Terminal", None), ("\u0391n agent", None), ("l", None),
+    # A Greek capital upsilon reads as "Y", though casefold makes it a "u".
+    ("\u03a5OU", None), ("\u03a5ou", None), ("\u03a5\u043eu", None), ("\u03c5ou", None),
+    ("\u03a5es", "\u03a5es"),
+    # Small capitals and letters from Cherokee, Lisu and NKo that look Latin.
+    ("\u028fou", None), ("\u1d18\u029f\u1d1c\u1d0d\u1d07", None), ("\u13a9ou", None),
+    ("\uab79ou", None), ("\ua4ecou", None), ("Y\u07cbu", None),
     # A name that only starts like one of them is a name, and keeps its own letters.
     ("Youth", "Youth"), ("Agent", "Agent"), ("plumber", "plumber"), ("Ｈｅｌｐｅｒ", "Ｈｅｌｐｅｒ")])
 def test_a_sender_name_is_trimmed_printable_and_at_most_24_characters(claimed, shown):

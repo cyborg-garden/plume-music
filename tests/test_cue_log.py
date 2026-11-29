@@ -102,6 +102,7 @@ def test_a_named_sender_reaches_the_log_and_never_the_queue(server):
 
 
 @pytest.mark.parametrize("claimed", ["You", " you. ", "Ｙｏｕ", "Y\u043eu", "PLUME", "Another Terminal",
+                                     "\u03a5OU", "\u03a5ou", "\u03a5\u043eu", "\u028fou", "\u13a9ou",
                                      "", "   ", 7, ["helper"], {"name": "helper"}])
 def test_a_sender_that_is_no_name_is_left_out_and_the_cue_still_goes_in(server, claimed):
     heard = []

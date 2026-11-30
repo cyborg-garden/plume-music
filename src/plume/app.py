@@ -1,8 +1,9 @@
-"""``plume app``: Plume as an app, in the default browser.
+"""``plume app``: Plume as an app, in a Mac window of its own or the default browser.
 
 The same page and the same bridge as ``plume gui``, run for someone who opened an app and
-not a terminal.  So nothing here prints a step that needs one, and nothing here depends on
-owning the main thread's signals: a native window may need that thread later.
+not a terminal.  So nothing here prints a step that needs one.  On a Mac with the window
+toolkit the page opens in a window of its own (:mod:`plume.appwindow`), whose run loop
+holds the main thread; everywhere else it opens in the default browser.
 
 - The page offers Quit.  It stops any take this started, then closes the bridge.
 - One app at a time.  A second ``plume app`` finds the first and opens a fresh tab of its
@@ -28,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import gui, guitake, oscompat
+from . import appwindow, gui, guitake, oscompat
 
 APP_STATE = "app.json"
 #: How long a second launch waits for the first to answer before it calls it stale.
@@ -425,12 +426,14 @@ def _catch_quit_signals(quit_) -> dict:
     return previous
 
 
-def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> dict:
+def run(*, takes=None, opener=None, wait=None, write=None, window=None, **server_options) -> dict:
     """Open Plume, or the Plume already open, and return once it has closed.
 
-    ``wait`` replaces the wait for Quit, for tests: it is called with the running app.
-    ``write`` gets the one-time link when no browser opened this app's page.  For a Plume
-    already open, a link no browser took is in the result as ``link``.
+    ``window`` is the window toolkit: None picks one (:func:`plume.appwindow.toolkit`, a
+    Mac's own window where it can), False keeps the default browser.  ``wait`` replaces the
+    wait for Quit in the browser, for tests: it is called with the running app.  ``write``
+    gets the one-time link when no browser opened this app's page.  For a Plume already
+    open, a link no browser took is in the result as ``link``.
     """
     write = (lambda line: print(line, flush=True)) if write is None else write
     opener_ = gui.open_in_browser if opener is None else opener
@@ -444,29 +447,46 @@ def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> 
             opened = False
         return {"already_open": True, "opened": True} if opened else {
             "already_open": True, "opened": False, "link": url}
-    try:
-        app = App(takes=takes, opener=opener_, **server_options).start()
-    except BaseException:
-        _release(path)
-        raise
+    if window is None:
+        try:
+            window = appwindow.toolkit()
+        except Exception:  # noqa: BLE001 - no window is an answer: the browser
+            window = None
+    app = None
     previous = {}
     try:
-        _say_port(path, app.server.port)
-        link = app.open_page()
-        if link is not None:
-            write(f"Open this link in your browser: {link}")
-        previous = _catch_quit_signals(app.quit)
-        if wait is None:
-            app.wait()
+        if window:
+            shell = appwindow.Window(window)
+
+            def start_app(shown):
+                nonlocal app
+                app = App(takes=takes, opener=shown.show, **server_options).start()
+                _say_port(path, app.server.port)
+                return app
+
+            # Set here, on the main thread; the window wakes it so they run.
+            previous = _catch_quit_signals(shell.quit)
+            shell.run(start_app)
         else:
-            wait(app)
+            app = App(takes=takes, opener=opener_, **server_options).start()
+            _say_port(path, app.server.port)
+            link = app.open_page()
+            if link is not None:
+                write(f"Open this link in your browser: {link}")
+            previous = _catch_quit_signals(app.quit)
+            if wait is None:
+                app.wait()
+            else:
+                wait(app)
     except KeyboardInterrupt:
         pass
     finally:
         try:
-            app.close()
-        except KeyboardInterrupt:
-            app.close()
+            if app is not None:
+                try:
+                    app.close()
+                except KeyboardInterrupt:
+                    app.close()
         finally:
             _release(path)
             for sig, handler in previous.items():
@@ -476,7 +496,7 @@ def run(*, takes=None, opener=None, wait=None, write=None, **server_options) -> 
                     signal.signal(sig, handler)
                 except (ValueError, OSError, TypeError):
                     pass
-    return {"already_open": False, "take_stopped": bool(app.stopped)}
+    return {"already_open": False, "take_stopped": True if app is None else bool(app.stopped)}
 
 
 def command(args):

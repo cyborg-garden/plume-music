@@ -79,6 +79,13 @@ from plume import realtime  # noqa: E402
 # runs one live take with it on.
 os.environ.setdefault(realtime.NOTES_ENV, "0")
 
+# 'plume app' opens a window of its own on a Mac with the window toolkit.  No test may
+# open one, so the app stays in its (stubbed) browser here whatever is installed.  Tests
+# of the window itself pass a stand-in toolkit (tests/test_app_window.py).
+from plume import appwindow  # noqa: E402
+
+os.environ[appwindow.WINDOW_ENV] = "0"
+
 SR = realtime.SR
 
 #: The longest ``hold`` can pause the fake device: a wedge must still fail the test.

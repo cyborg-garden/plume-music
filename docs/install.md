@@ -2,13 +2,14 @@
 
 There are two ways in, and they are equal. Pick the one that fits you.
 
-- **The app**: download, open, press Start. For players who want a window. On
-  Mac it opens in its own window. On Windows and Linux it opens in a browser tab.
+- **The app**: download, open, press Start. For players who want an app to
+  open. On Mac, Windows and Linux it opens in a browser tab for now.
 - **The command line**: one install line from a copy of the source. For agents,
   scripts and anyone who lives in a terminal.
 
-The app carries the command line inside it too. Route 2 gives you the same
-plume when you install the extras it names below.
+The app carries the command line inside it too. Route 2 gives you nearly the
+same plume when you install the extras it names below. Route 2 also brings
+the video tool behind "Add a video", which the app leaves out.
 
 ## What has been tried
 
@@ -76,18 +77,26 @@ This is the route for agents and the command line. It needs Python 3.12 and
 
 ```bash
 git clone https://github.com/cyborg-garden/plume-music && cd plume-music
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[play,midi,notes]'
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e .
 ```
 
 Without uv, plain Python works too:
 
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install -e '.[play,midi,notes]'
+python3.12 -m venv .venv && .venv/bin/pip install -e .
 ```
 
-The extras add what the app already carries: `play` plays live and hears a
-mic, `midi` sends and reads MIDI, and `notes` reads the key from transcribed
-notes. A bare `-e .` installs only what offline rendering needs.
+That installs what offline rendering needs. To add what the app carries,
+install the extras too:
+
+```bash
+uv pip install --python .venv/bin/python -e '.[play,midi,notes]'
+```
+
+Or with plain pip: `.venv/bin/pip install -e '.[play,midi,notes]'`.
+
+`play` plays live and hears a mic, `midi` sends and reads MIDI, and `notes`
+reads the key from transcribed notes.
 
 Then `.venv/bin/plume` is the command. The [README](../README.md) shows a
 first take, and [agents.md](agents.md) shows how a coding agent drives plume.

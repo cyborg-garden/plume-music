@@ -1755,17 +1755,37 @@ async function pollLive() {
 
 /* --------------------------------------------------------------- light and grain */
 
-function paintGrain() {
-  const c = document.createElement('canvas'); c.width = c.height = 220;
+/* Night is the icon's own surface: white noise laid on the field in linear light, as
+   the icon's SVG grain filter does (fractal noise near 0.5, alpha --grain-strength),
+   one grain to a device pixel. Day keeps its own multiplied grain. */
+function lin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function srgb(c) { return 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055); }
+function grainTile(size) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
   const x = c.getContext('2d');
-  if (!x) return;
-  const im = x.createImageData(220, 220), ink = tok('--grain-ink'), r = rng(44), st = parseFloat(cssVar('--grain-strength')) || 1;
-  for (let i = 0; i < im.data.length; i += 4) {
-    im.data[i] = ink[0]; im.data[i + 1] = ink[1]; im.data[i + 2] = ink[2];
-    im.data[i + 3] = (r() * 0.065 * st + (r() < 0.012 ? 0.04 * st : 0)) * 255;
+  if (!x) return null;
+  const im = x.createImageData(size, size), ink = tok('--grain-ink'), r = rng(44), st = parseFloat(cssVar('--grain-strength')) || 1;
+  if (cssVar('--grain-light') === '1') {
+    const f = tok('--field').map(lin), wl = ink.map(lin);
+    for (let i = 0; i < im.data.length; i += 4) {
+      const a = st * Math.min(1, Math.max(0, 0.5 + 0.246 * (r() + r() + r() - 1.5)));
+      for (let k = 0; k < 3; k++) im.data[i + k] = srgb(f[k] + a * (wl[k] - f[k]));
+      im.data[i + 3] = 255;
+    }
+  } else {
+    for (let i = 0; i < im.data.length; i += 4) {
+      im.data[i] = ink[0]; im.data[i + 1] = ink[1]; im.data[i + 2] = ink[2];
+      im.data[i + 3] = (r() * 0.065 * st + (r() < 0.012 ? 0.04 * st : 0)) * 255;
+    }
   }
   x.putImageData(im, 0, 0);
-  const g = $('grain'), w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+  return c;
+}
+function paintGrain() {
+  const fine = cssVar('--grain-light') === '1', dpr = fine ? Math.max(1, window.devicePixelRatio || 1) : 1;
+  const c = grainTile(220);
+  if (!c) return;
+  const g = $('grain'), w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr));
   g.width = w; g.height = h;
   const gx = g.getContext('2d');
   if (!gx) return;

@@ -11,6 +11,7 @@
   --mass-hi: #F4F2EC; --mass-mid: #A9A79F; --mass-lo: #1F1E1C;
   --land: #C4C2BB; --ridge: #5E5D58;
   --grain-ink: #000000; --grain-strength: 1; --rim: .3;
+  --ground: var(--field);
   --sun: #A4561C;
   --sans: "Schibsted Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: "DM Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -25,7 +26,8 @@
   --on-solid: #071159;
   --mass-hi: #D5DEFF; --mass-mid: #3B56C4; --mass-lo: #030722;
   --land: #0B1766; --ridge: #8EA2F5;
-  --grain-ink: #FFFFFF; --grain-strength: .3; --rim: 1;
+  --grain-ink: #FFFFFF; --grain-strength: .1; --grain-light: 1; --rim: 1;
+  --ground: #40426A; /* the field as its grain leaves it: what flat panels match */
   --sun: #FFC98A;
 }
 
@@ -34,7 +36,7 @@ main:focus { outline: none; }
 html, body { height: 100%; }
 body {
   margin: 0;
-  background: var(--field);
+  background: var(--ground);
   color: var(--text);
   font: 400 16px/1.45 var(--sans);
   padding-left: var(--gl);
@@ -75,7 +77,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 .note { color: var(--secondary); font-size: 14px; margin: 5px 0 0; }
 .note.warn { color: var(--alert); }
 /* A failed save can land while the page is scrolled, or the shelf puts its scroll back after. */
-#keep-error { position: sticky; top: 0; z-index: 1; margin: 0; padding: 5px 0; background: var(--field); }
+#keep-error { position: sticky; top: 0; z-index: 1; margin: 0; padding: 5px 0; background: var(--ground); }
 
 #problem { padding-top: 40px; max-width: 34rem; }
 #problem h1 { font-size: 22px; font-weight: 500; margin: 0 0 6px; }
@@ -91,7 +93,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #home-style-row { margin: 0; display: flex; align-items: baseline; gap: 10px; color: var(--secondary); font-size: 14px; }
 #home-style { min-height: 32px; max-width: 100%; background: none; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; font-size: 16px; color: var(--text); padding: 2px 0; cursor: pointer; }
 #home-style:hover { border-bottom-color: var(--text); }
-#home-style option { background: var(--field); color: var(--text); }
+#home-style option { background: var(--ground); color: var(--text); }
 #home, #setup, #live { flex: 1; padding: clamp(40px, 18vh, 180px) 0 40px; }
 .solid { background: var(--text); color: var(--on-solid); border: 0; border-radius: 2px; font-weight: 500; }
 .solid:hover { opacity: .88; }
@@ -105,13 +107,13 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #sound-rows { color: var(--secondary); font-size: 14px; }
 #hear-row, #send-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 32px; cursor: pointer; }
 #hear-me, #send-me, #midi-out, #midi-only { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1px solid var(--hairline); border-radius: 2px; background: none; cursor: pointer; }
-#hear-me:checked, #send-me:checked, #midi-out:checked, #midi-only:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--field); }
+#hear-me:checked, #send-me:checked, #midi-out:checked, #midi-only:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--ground); }
 #hear-short, #hear-direct, #send-words, #room-output { margin: 0; }
 #settings-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 14px; align-items: baseline; color: var(--secondary); font-size: 14px; }
 #output-note { grid-column: 2; margin: -4px 0 0; }
 #settings-body input, #settings-body select { width: 100%; min-height: 32px; background: none; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; font-size: 16px; color: var(--text); padding: 2px 0; }
 #settings-body input::placeholder { color: var(--secondary); opacity: 1; }
-#settings-body select option { background: var(--field); color: var(--text); }
+#settings-body select option { background: var(--ground); color: var(--text); }
 #set-folder { font: 400 13px var(--mono); overflow-wrap: anywhere; color: var(--text); }
 #hear-words { padding-top: 12px; }
 #sound-more summary { cursor: pointer; padding: 4px 0; }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The entitlements Plume.app is signed with (packaging/macsign.py).
+  audio-input: the mic, under the hardened runtime.
+  disable-library-validation: an ad-hoc signature gives each library no team, and
+  newer macOS then refuses to load the bundled Python library without this.
+  A Developer ID build may be able to drop it.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

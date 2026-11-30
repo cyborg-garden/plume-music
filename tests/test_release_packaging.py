@@ -504,3 +504,13 @@ def test_the_dmg_is_kept_and_reaches_the_draft():
     jobs = _jobs(WORKFLOW.read_text(encoding="utf-8"))
     assert "release/*.dmg" in jobs["build"]
     assert "*.dmg" in jobs["release"]
+
+
+def test_every_program_carries_the_plume_icon():
+    """The Mac app and both Windows programs use the stone icon, not the bundler's."""
+    text = SPEC.read_text()
+    icons = PACKAGING / "icon"
+    assert 'icon=str(ICON_DIR / "plume.icns")' in text
+    assert 'icon=str(ICON_DIR / "plume.ico")' in text
+    assert (icons / "plume.icns").read_bytes()[:4] == b"icns"
+    assert (icons / "plume.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"

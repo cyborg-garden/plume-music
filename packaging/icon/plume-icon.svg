@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+ <defs>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+   <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7" result="n"/>
+   <feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0" result="g"/>
+   <feComposite in="g" in2="SourceGraphic" operator="in" result="gm"/>
+   <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="gm"/></feMerge>
+  </filter>
+  <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+ </defs>
+ <g clip-path="url(#sq)" filter="url(#grain)">
+  <rect x="100" y="100" width="824" height="824" fill="#071159"/>
+  <g fill="none" stroke="#D5DEFF" stroke-width="14" stroke-linejoin="round">
+   <polygon points="372,372 440,300 598,326 662,420 692,780 336,780"/>
+   <polyline points="372,372 404,428 536,446 662,420"/>
+   <polyline points="404,428 436,780"/>
+   <polyline points="536,446 566,780"/>
+  </g>
+  <circle cx="760" cy="262" r="44" fill="#FFC98A"/>
+ </g>
+</svg>

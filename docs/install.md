@@ -2,18 +2,21 @@
 
 There are two ways in, and they are equal. Pick the one that fits you.
 
-- **The app**: download, open, press Start. For players who want a window.
+- **The app**: download, open, press Start. For players who want a window. On
+  Mac it opens in its own window. On Windows and Linux it opens in a browser tab.
 - **The command line**: one install line from a copy of the source. For agents,
   scripts and anyone who lives in a terminal.
 
-Both give you the same plume. The app carries the command line inside it too.
+The app carries the command line inside it too. Route 2 gives you the same
+plume when you install the extras it names below.
 
 ## What has been tried
 
-A real Start, with a real mic, has been pressed on one Mac. Windows and Linux
-builds pass an automatic self-check on build machines, which opens no audio
-device. Nobody has pressed Start on them yet. If you do, please tell us how it
-went in an issue.
+A real Start, with a real mic, has been pressed on one Mac. No packaged build
+(the `.dmg`, the Windows `.zip` or the Linux `.tar.gz`) has had a real Start
+yet. The packaged builds pass an automatic self-check on build machines, which
+opens no audio device. If you press Start on one, please tell us how it went
+in an issue.
 
 ## Route 1: the app
 
@@ -29,12 +32,15 @@ Each download has a `.sha256` file next to it, if you want to check it.
 3. Open Plume from Applications.
 
 Plume is signed ad hoc. It has no Apple Developer ID, so the first open is
-blocked by macOS. Either of these gets past it, once:
+blocked by macOS. To get past it, once:
 
-- Right-click (or Control-click) Plume in Applications, choose **Open**, then
-  **Open** again.
-- Or try to open it, then go to **System Settings > Privacy & Security**, scroll
-  down and click **Open Anyway**.
+1. Try to open Plume. macOS says it cannot check it. Click **Done**.
+2. Go to **System Settings > Privacy & Security**, scroll down and click
+   **Open Anyway** next to Plume.
+3. Open Plume again and confirm.
+
+On macOS 14 and older, right-click (or Control-click) Plume in Applications and
+choose **Open** also works. From macOS 15 on it does not, so use Open Anyway.
 
 The first time you press Start, macOS asks if Plume may use the microphone.
 Say yes, or plume cannot hear you. You can change this later in **System
@@ -61,7 +67,7 @@ The folder holds two programs:
 
 PortAudio and libsndfile are inside the archive, so you do not install them.
 You do need a working sound system. The bundled PortAudio reaches your sound
-card through ALSA, which PipeWire and PulseAudio desktops also provide.
+card through ALSA, which PipeWire and PulseAudio desktops usually provide too.
 
 ## Route 2: the command line
 
@@ -70,14 +76,18 @@ This is the route for agents and the command line. It needs Python 3.12 and
 
 ```bash
 git clone https://github.com/cyborg-garden/plume-music && cd plume-music
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e .
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[play,midi,notes]'
 ```
 
 Without uv, plain Python works too:
 
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install -e .
+python3.12 -m venv .venv && .venv/bin/pip install -e '.[play,midi,notes]'
 ```
+
+The extras add what the app already carries: `play` plays live and hears a
+mic, `midi` sends and reads MIDI, and `notes` reads the key from transcribed
+notes. A bare `-e .` installs only what offline rendering needs.
 
 Then `.venv/bin/plume` is the command. The [README](../README.md) shows a
 first take, and [agents.md](agents.md) shows how a coding agent drives plume.

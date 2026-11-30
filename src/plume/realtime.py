@@ -59,6 +59,7 @@ from .listen.features import HOP, RMS_FLOOR_DB, WIN, Frame  # noqa: F401 (Frame:
 # plans sim's unlocked tick selects or the twins diverge on which bars exist.
 from .sim import SILENCE_REL_DB, _SOUNDING_STATES
 from .inputguard import InputGuard
+from .sender import clean_sender
 from .inputfx import InputFx, LABELS as SOUND_LABELS, added_latency_ms
 
 SR = 48000
@@ -3694,8 +3695,11 @@ def _publish_exclusive(tmp: str, path: str) -> None:
         os.link(tmp, path)
 
 
-#: Who may be named as a cue's sender.  Anything else reads as "unknown".
-CUE_SOURCES = ("gui", "cli", "voice")
+#: Which door a cue came through, for the take's cue log.  Anything else reads
+#: as "unknown".  ``agent`` is a program working for someone, such as a coding
+#: agent in a shell.  Who the sender says it is goes in ``sender``, apart from
+#: the door: see :func:`plume.sender.clean_sender`.
+CUE_SOURCES = ("gui", "cli", "voice", "agent")
 
 
 class CueServer:
@@ -3705,6 +3709,11 @@ class CueServer:
 
         -> {"text": "go to the chorus", "at": "next-phrase", "ttl_bars": 16}
         <- {"ok": true, "queued": 1, "session": "lead"}
+
+    A cue may also carry ``source`` (see :data:`CUE_SOURCES`) and ``sender``, a
+    name the sender claims.  Both are only for the take's cue log, and a server
+    ignores fields it does not know, so a client with or without them can cue
+    a take of either age.
 
     The accept loop is a daemon thread that only appends to a list under a
     lock — the planner drains it at bar boundaries with :meth:`drain`.  A cue
@@ -3757,7 +3766,8 @@ class CueServer:
         #: extra fields a transport wants ``{"op": "status"}`` to report
         self.info: dict = {}
         #: called as ``(item, source)`` for each cue a session acted on or answered;
-        #: see ``_enqueue``.  An item the looper answered also has a ``loop`` field.
+        #: see ``_enqueue``.  An item the looper answered also has a ``loop`` field,
+        #: and an item whose sender named itself has a ``sender`` field.
         self.on_received = None
         #: a transport may answer some cues itself, at once, rather than at the
         #: next bar: ``text -> reply dict``, or None to queue it as usual.  The
@@ -4001,7 +4011,10 @@ class CueServer:
         hook = self.on_received
         if hook is not None:
             try:
-                hook(item, source)
+                # A claimed name, made safe to show.  It goes to the log only: the
+                # queued item the band reads stays as it was.
+                sender = clean_sender(req.get("sender"))
+                hook({**item, "sender": sender} if sender else item, source)
             except Exception:      # noqa: BLE001 — a log must not cost the cue
                 pass
 
@@ -4132,11 +4145,14 @@ def _socket_request(path: str, req: dict, *, timeout: float,
 
 def send_cue(text: str, *, at: str = "next-phrase", ttl_bars: int = 16,
              socket_path: str | None = None, timeout: float = 2.0,
-             source: str | None = None) -> dict:
+             source: str | None = None, sender: str | None = None) -> dict:
     """Send one cue to a running session; return its reply.
 
-    ``source`` says who is asking, for the take's cue log (see
-    :data:`CUE_SOURCES`).  Left out, the log says "unknown".
+    ``source`` says which door the cue came through, for the take's cue log
+    (see :data:`CUE_SOURCES`).  Left out, the log says "unknown".  ``sender`` is
+    a name the sender claims, shown in the take's story in place of the door's
+    word.  It is a claim and proves nothing.  A take that knows no senders
+    ignores it and still takes the cue.
 
     Raises :class:`RealtimeError` with a message a player can act on when
     nothing is listening — the common case, which must not look like a crash.
@@ -4145,6 +4161,8 @@ def send_cue(text: str, *, at: str = "next-phrase", ttl_bars: int = 16,
     req = {"text": str(text), "at": str(at), "ttl_bars": int(ttl_bars)}
     if source is not None:
         req["source"] = str(source)
+    if sender is not None:
+        req["sender"] = str(sender)
     resp = _socket_request(
         path, req,
         timeout=timeout,
@@ -5487,6 +5505,8 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
                "at": item["at"], "ttl_bars": item["ttl_bars"]}
         if "loop" in item:
             doc["loop"] = item["loop"]
+        if "sender" in item:
+            doc["sender"] = item["sender"]
         with cue_log_lock:
             if held_cues is not None:
                 held_cues.append(doc)

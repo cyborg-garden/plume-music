@@ -38,18 +38,13 @@ from __future__ import annotations
 from . import record
 from .inputfx import LABELS as _SOUND_LABELS
 from .mind import parse_cue
+from .sender import MAX_SENDER_CHARS, clean_sender  # noqa: F401 (part of this module's API)
 
 #: What a cue event may claim.  Each is tied to a fact; see the module docstring.
 STATES = ("received", "applied", "dropped", "not_understood", "answered")
 
 #: What an applied cue did.  Only the first two say the music changed.
 OUTCOMES = ("landed", "ended", "held", "waiting", "tone", "unsure", "nothing")
-
-#: A sender's name is a claim, and it is cut to this many characters.
-MAX_SENDER_CHARS = 24
-
-#: Words plume uses for a sender it knows.  A claimed name may not be one of them.
-_OWN_WORDS = ("you", "i", "someone", "another terminal", "plume", "a cue")
 
 #: Where a queued cue waits.  Intent only: it says nothing about what happens next.
 _INTENT = {"next-phrase": "Queued for the next phrase.",
@@ -73,24 +68,6 @@ _BAND_OWN = {"bass and chords": "Bass and chords in, from bar {bar}.",
 _APPLIED_LABELS = {"landed": " landed", "held": ", on hold", "ended": None, "ended_next": None,
                    "waiting": ", waiting", "tone": ", no effect", "unsure": ", not sure",
                    "nothing": ", did nothing"}
-
-
-def clean_sender(value) -> str | None:
-    """A claimed sender name, safe to show as text, or None.
-
-    Free text: printable characters only, runs of space made one, trimmed, and cut
-    to :data:`MAX_SENDER_CHARS`.  Any local program can claim any name, so this
-    makes a name showable and proves nothing about who sent the cue.  One of
-    plume's own words for a sender ("You", "Someone") is not a name.
-    """
-    if not isinstance(value, str):
-        return None
-    kept = "".join(" " if ch.isspace() else ch for ch in value[:8 * MAX_SENDER_CHARS]
-                   if ch.isspace() or ch.isprintable())
-    name = " ".join(kept.split())[:MAX_SENDER_CHARS].rstrip()
-    if not name or name.lower() in _OWN_WORDS:
-        return None
-    return name
 
 
 def _who(doc: dict, cue: dict) -> tuple[str, str | None]:
@@ -260,7 +237,7 @@ def _pair(claim, told: list[dict], taken: set[int], rows: list[dict], clean: lis
     row = rows[j]
     after = rows[j + 1] if j + 1 < len(rows) else None
     name = record.cue_name(text)
-    who = record._who(clean[k]["source"]) if k is not None else None
+    who = record._who(clean[k]["source"], clean[k]["sender"]) if k is not None else None
     kind = parse_cue(text).get("kind")
     tempo = kind == "tempo"
     for n, event in enumerate(told):
@@ -547,7 +524,7 @@ def _story(rows, cues, ending, *, live: bool, partial: bool, route: str,
                 or receipts[k]["settled"]):
             continue
         name = record.cue_name(cue["text"])
-        asked = {"who": record._who(cue["source"]), "bar": record._sounding_bar(clock, cue),
+        asked = {"who": record._who(cue["source"], cue["sender"]), "bar": record._sounding_bar(clock, cue),
                  "name": name}
         found = next((n for n, e in enumerate(told)
                       if n not in taken and e.get("cue_outcome") == "unused"

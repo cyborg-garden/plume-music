@@ -113,13 +113,32 @@ def test_with_a_cue_log_it_says_who_when_and_how_long_it_took():
 
 
 @pytest.mark.parametrize("source,who", [("gui", "You"), ("voice", "You"),
-                                        ("cli", "Another terminal"), ("unknown", "Someone"),
-                                        ("nonsense", "Someone")])
+                                        ("cli", "Another terminal"), ("agent", "An agent"),
+                                        ("unknown", "Someone"), ("nonsense", "Someone")])
 def test_who_asked_comes_from_the_log(source, who):
     rows = song(40, cues={32: landed("busier")})
     event = by_label(record.translate(rows, ending_doc(), [cue_line("busier", 30, rows[30]["t_s"], source)]),
                      "busier landed")
     assert f"{who} asked for busier" in event["sentence"]
+
+
+@pytest.mark.parametrize("source", ["gui", "voice", "cli", "agent", "unknown"])
+def test_a_named_sender_is_named_whichever_door_it_used(source):
+    rows = song(40, cues={32: landed("busier")})
+    cue = {**cue_line("busier", 30, rows[30]["t_s"], source), "sender": "  helper  "}
+    event = by_label(record.translate(rows, ending_doc(), [cue]), "busier landed")
+    assert event["sentence"].startswith("Bar 32. helper asked for busier at bar 30.")
+    assert event["asked"]["who"] == "helper"
+
+
+@pytest.mark.parametrize("claimed", ["You", "YOU.", "Ｙｏｕ", "Y\u043eu", "plume!", "another-terminal",
+                                     "\u03a5OU", "\u03a5ou", "\u028fou", "\u1d18\u029f\u1d1c\u1d0d\u1d07",
+                                     "", 7, ["helper"], None])
+def test_a_sender_that_passes_as_one_of_plumes_words_is_not_named(claimed):
+    rows = song(40, cues={32: landed("busier")})
+    cue = {**cue_line("busier", 30, rows[30]["t_s"], "cli"), "sender": claimed}
+    event = by_label(record.translate(rows, ending_doc(), [cue]), "busier landed")
+    assert "Another terminal asked for busier" in event["sentence"]
 
 
 def test_a_cue_before_any_bar_does_not_claim_a_bar():
@@ -1298,6 +1317,9 @@ def test_a_sound_cue_with_no_bar_played_is_still_her_sound():
     events = record.translate([], None, log)
     assert [e["label"] for e in events[:2]] == ["sound cue", "sound cue, refused"]
     assert events[0]["sentence"] == "Another terminal set your sound to Dreamy before the first bar."
+    named = {**sound_line("sound dreamy", None, 1.0, sound="dreamy"), "sender": "helper"}
+    assert (record.translate([], None, [named])[0]["sentence"]
+            == "helper set your sound to Dreamy before the first bar.")
     assert "a sound I do not have before the first bar" in events[1]["sentence"]
     assert not any("loop" in e["sentence"] for e in events[:2])
 

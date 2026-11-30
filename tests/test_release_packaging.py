@@ -1,5 +1,6 @@
-"""The release build's own pieces: the archive script, the bundle's entry point, and
-the rule that only a pushed tag reaches the draft release.
+"""The release build's own pieces: the archive script, the bundle's entry point, the
+notices, the Mac signing script, and the rule that only a pushed tag reaches the
+draft release.
 
 Nothing here builds a bundle or opens a device.  The build itself is proved by the
 release workflow, which runs the self-check inside each unpacked archive.
@@ -8,16 +9,20 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import plistlib
 import re
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+SPEC = PACKAGING / "plume.spec"
 
 
 def _load(name: str):
@@ -145,19 +150,281 @@ def test_entry_runs_the_selfcheck_only_for_its_own_prefix(entry, monkeypatch):
     assert ran == [["--selfcheck", "--ci"], ["--selfcheck-wait", "a", "b"]]
 
 
+def test_entry_with_no_arguments_opens_the_app(entry, monkeypatch):
+    from plume import cli
+
+    seen = []
+    monkeypatch.setattr(cli, "main", lambda argv=None: seen.append(argv) or 0)
+    assert entry._window() == 0
+    assert seen == [["app"]]
+
+
+def _as_windows(monkeypatch, name):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(Path("C:/apps/Plume") / name))
+
+
+def test_only_the_windows_program_with_no_console_is_the_launcher(entry, monkeypatch):
+    assert not entry.is_windowed_launcher()
+    _as_windows(monkeypatch, entry.WINDOWED_EXE)
+    assert entry.is_windowed_launcher()
+    _as_windows(monkeypatch, entry.CONSOLE_EXE)
+    assert not entry.is_windowed_launcher()
+    _as_windows(monkeypatch, entry.WINDOWED_EXE)
+    monkeypatch.setattr(sys, "frozen", False)
+    assert not entry.is_windowed_launcher()
+
+
+def test_the_two_windows_programs_have_names_windows_tells_apart(entry):
+    assert entry.WINDOWED_EXE.lower() != entry.CONSOLE_EXE.lower()
+    assert entry.WINDOWED_EXE == "Plume.exe"
+
+
+def test_the_launcher_starts_the_console_program_with_no_window_and_waits(entry, monkeypatch):
+    _as_windows(monkeypatch, entry.WINDOWED_EXE)
+    calls = []
+
+    def popen(argv, **kw):
+        calls.append((argv, kw))
+        return SimpleNamespace(wait=lambda: 3)
+
+    assert entry.run_console_program(["--selfcheck-hidden-stop", "x"], popen=popen) == 3
+    argv, kw = calls[0]
+    assert os.path.basename(argv[0]) == entry.CONSOLE_EXE
+    assert os.path.dirname(argv[0]) == os.path.dirname(sys.executable)
+    assert argv[1:] == ["--selfcheck-hidden-stop", "x"]
+    assert kw["creationflags"] == entry.CREATE_NO_WINDOW == 0x08000000
+    assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+
+
+def test_the_launcher_hands_every_argument_on_and_runs_nothing_itself(entry, monkeypatch):
+    from plume import childproc
+
+    _as_windows(monkeypatch, entry.WINDOWED_EXE)
+    handed = []
+    monkeypatch.setattr(entry, "run_console_program", lambda args: handed.append(args) or 0)
+    monkeypatch.setattr(childproc, "main", lambda args, window=None: pytest.fail("the CLI ran"))
+    assert entry.main([]) == 0
+    assert entry.main(["--selfcheck", "--ci"]) == 0
+    assert handed == [[], ["--selfcheck", "--ci"]]
+
+
 def test_no_plume_verb_starts_with_the_selfcheck_prefix(entry):
     from plume import cli
 
     parser = cli._build_parser()
     verbs = next(a for a in parser._actions if a.__class__.__name__ == "_SubParsersAction").choices
-    assert not [v for v in verbs if v.startswith(entry.SELFCHECK_PREFIX.lstrip("-"))]
+    assert not [v for v in verbs if v.startswith(entry.SELFCHECK_PREFIX)]
     assert not [v for v in verbs if v.startswith("-")]
+
+
+def test_the_selfcheck_verb_goes_to_the_cli_not_the_bundle_check(entry, monkeypatch):
+    from plume import childproc
+
+    seen = []
+    monkeypatch.setattr(childproc, "main", lambda args, window=None: seen.append(args) or 0)
+    assert entry.main(["selfcheck", "--json"]) == 0
+    assert seen == [["selfcheck", "--json"]]
 
 
 def test_the_selfcheck_children_reach_plume_through_childproc():
     text = (PACKAGING / "plume_selfcheck.py").read_text(encoding="utf-8")
     assert "childproc.plume_argv()" in text
     assert "PLUME_ALLOW_AUDIO" in text
+
+
+def test_the_selfcheck_routes_its_child_verbs(monkeypatch):
+    selfcheck = _load("plume_selfcheck")
+    seen = []
+    monkeypatch.setattr(selfcheck, "_child_hidden_stop", lambda folder: seen.append(folder) or 0)
+    assert selfcheck.run(["--selfcheck-hidden-stop", "somewhere"]) == 0
+    assert seen == ["somewhere"]
+    assert selfcheck.run(["--selfcheck-nonsense"]) == 2
+
+
+def test_the_selfcheck_app_check_fails_outside_an_app_only_when_asked(monkeypatch, tmp_path):
+    selfcheck = _load("plume_selfcheck")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Plume" / "plume"))
+    assert selfcheck.app_bundle(False).startswith("skip")
+    with pytest.raises(RuntimeError, match="not inside a .app"):
+        selfcheck.app_bundle(True)
+
+
+def test_the_selfcheck_reads_an_apps_info_plist(monkeypatch, tmp_path):
+    selfcheck = _load("plume_selfcheck")
+    app = tmp_path / "Plume.app"
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "Resources" / "notices").mkdir(parents=True)
+    (app / "Contents" / "Resources" / "notices" / "THIRD-PARTY-NOTICES.txt").write_text("x")
+    info = {"CFBundleIdentifier": "garden.cyborg.plume", "CFBundleDisplayName": "Plume",
+            "CFBundleExecutable": "plume", "NSMicrophoneUsageDescription": "listens",
+            "CFBundleShortVersionString": "0.1.0"}
+    with open(app / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump(info, f)
+    monkeypatch.setattr(sys, "executable", str(app / "Contents" / "MacOS" / "plume"))
+    assert selfcheck.app_bundle(True)["app"] == "Plume.app"
+    info["NSMicrophoneUsageDescription"] = ""
+    with open(app / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump(info, f)
+    with pytest.raises(RuntimeError, match="mic string"):
+        selfcheck.app_bundle(True)
+
+
+# ------------------------------------------------------------------ the notices
+
+@pytest.fixture(scope="module")
+def notices():
+    return _load("notices")
+
+
+def test_notices_carry_every_required_file_and_line(notices, tmp_path):
+    out = notices.write(tmp_path / "notices", source_url="https://example.invalid/src")
+    assert notices.check(out) == []
+    text = (out / notices.INDEX).read_text(encoding="utf-8")
+    assert "https://example.invalid/src" in text
+    assert "carries no ffmpeg" in text
+    assert (out / "LICENSE.txt").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    assert (out / "licenses" / "numpy").is_dir()
+
+
+def test_the_wurlitzer_credit_in_the_notices_is_the_one_in_credits(notices):
+    credits = (ROOT / "CREDITS.md").read_text(encoding="utf-8")
+    quoted = [line[2:] for line in credits.splitlines() if line.startswith("> ")]
+    assert list(notices.REQUIRED_LINES[:2]) == quoted[:2]
+
+
+def test_notices_check_names_what_is_missing(notices, tmp_path):
+    out = notices.write(tmp_path / "notices")
+    (out / "licenses" / "fonts" / "LICENSE-dm-mono.txt").unlink()
+    index = out / notices.INDEX
+    index.write_text(index.read_text(encoding="utf-8").replace(notices.REQUIRED_LINES[0], "a credit"), encoding="utf-8")
+    missing = notices.check(out)
+    assert "licenses/fonts/LICENSE-dm-mono.txt" in missing
+    assert any("Wurlitzer" in m for m in missing)
+
+
+def test_notices_will_not_overwrite(notices, tmp_path):
+    (tmp_path / "notices").mkdir()
+    with pytest.raises(FileExistsError):
+        notices.write(tmp_path / "notices")
+
+
+def test_notices_follow_a_librarys_requirements(notices):
+    names = notices.library_names(("soundfile",))
+    assert "soundfile" in names and "cffi" in names and "numpy" in names
+
+
+# ------------------------------------------------------------------ the Mac app
+
+@pytest.fixture(scope="module")
+def macsign():
+    return _load("macsign")
+
+
+def _fake_app(tmp_path: Path) -> Path:
+    app = tmp_path / "Plume.app"
+    for sub in ("MacOS", "Frameworks/numpy/_core", "Resources"):
+        (app / "Contents" / sub).mkdir(parents=True)
+    with open(app / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump({"CFBundleExecutable": "plume"}, f)
+    macho = b"\xcf\xfa\xed\xfe" + b"\0" * 12
+    (app / "Contents" / "MacOS" / "plume").write_bytes(macho)
+    (app / "Contents" / "Frameworks" / "libpython3.12.dylib").write_bytes(macho)
+    (app / "Contents" / "Frameworks" / "numpy" / "_core" / "_multiarray.so").write_bytes(b"\xca\xfe\xba\xbe" + b"\0" * 12)
+    (app / "Contents" / "Resources" / "style.json").write_text("{}")
+    (app / "Contents" / "Resources" / "libpython3.12.dylib").symlink_to("../Frameworks/libpython3.12.dylib")
+    return app
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an app bundle is a macOS layout")
+def test_macsign_signs_inner_files_deepest_first_and_the_app_last(macsign, tmp_path):
+    app = _fake_app(tmp_path)
+    inner = [p.relative_to(app).as_posix() for p in macsign.inner_binaries(app)]
+    assert inner == ["Contents/Frameworks/numpy/_core/_multiarray.so", "Contents/Frameworks/libpython3.12.dylib"]
+    cmds = macsign.sign_commands(app, PACKAGING / "entitlements.plist")
+    assert all(c[:5] == ["codesign", "--force", "--options", "runtime", "--timestamp=none"] for c in cmds)
+    assert all("--entitlements" not in c for c in cmds[:-1])
+    assert cmds[-1][-3:] == ["--entitlements", str(PACKAGING / "entitlements.plist"), str(app)]
+    assert cmds[-1][cmds[-1].index("--sign") + 1] == "-"
+
+
+def test_macsign_verify_wants_the_runtime_flag_and_the_mic(macsign, tmp_path):
+    def run(flags, entitlements, verify_code=0):
+        def fake(cmd, **kw):
+            if "--verify" in cmd:
+                return SimpleNamespace(returncode=verify_code, stdout="", stderr="bad" if verify_code else "")
+            if "--entitlements" in cmd:
+                return SimpleNamespace(returncode=0, stdout=entitlements, stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr=f"CodeDirectory v=20500 flags={flags} hashes=1")
+        return fake
+
+    mic = f"<key>{macsign.MIC_ENTITLEMENT}</key><true/>"
+    assert macsign.verify(tmp_path, run=run("0x10002(adhoc,runtime)", mic)) == []
+    assert len(macsign.verify(tmp_path, run=run("0x2(adhoc)", mic))) == 1
+    assert len(macsign.verify(tmp_path, run=run("0x10002(adhoc,runtime)", "<dict/>"))) == 1
+    assert len(macsign.verify(tmp_path, run=run("0x10002(adhoc,runtime)", mic, verify_code=1))) == 1
+
+
+def test_the_entitlements_are_the_mic_and_library_validation_only():
+    with open(PACKAGING / "entitlements.plist", "rb") as f:
+        assert plistlib.load(f) == {"com.apple.security.device.audio-input": True,
+                                    "com.apple.security.cs.disable-library-validation": True}
+
+
+def test_the_spec_names_the_app_and_its_mic_string():
+    text = SPEC.read_text(encoding="utf-8")
+    assert 'bundle_identifier="garden.cyborg.plume"' in text
+    assert '"CFBundleDisplayName": "Plume"' in text
+    assert '"NSMicrophoneUsageDescription"' in text
+    assert "BUNDLE(" in text
+
+
+def test_the_spec_leaves_ffmpeg_out_and_carries_the_notices():
+    text = SPEC.read_text(encoding="utf-8")
+    excludes = re.search(r"excludes=\[([^\]]*)\]", text).group(1)
+    assert '"imageio_ffmpeg"' in excludes
+    assert '"imageio_ffmpeg"' not in text.split("third_party = [", 1)[1].split("]", 1)[0]
+    assert '(str(NOTICES), "notices")' in text
+    assert "plume_entry.CONSOLE_EXE" in text and "plume_entry.WINDOWED_EXE" in text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an app bundle is a macOS layout")
+def test_the_dmg_holds_the_app_a_link_to_applications_and_the_notices(archive, tmp_path):
+    app = _fake_app(tmp_path)
+    (tmp_path / "n").mkdir()
+    (tmp_path / "n" / "THIRD-PARTY-NOTICES.txt").write_text("x")
+    staged = archive.stage_dmg(app, tmp_path / "n", tmp_path / "stage", copy=archive._copytree)
+    assert sorted(p.name for p in staged.iterdir()) == ["Applications", "Plume.app", "notices"]
+    assert os.readlink(staged / "Applications") == "/Applications"
+    assert (staged / "Plume.app" / "Contents" / "Resources" / "libpython3.12.dylib").is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an app bundle is a macOS layout")
+def test_pack_dmg_runs_hdiutil_and_writes_a_checksum(archive, tmp_path):
+    app = _fake_app(tmp_path)
+    (tmp_path / "n").mkdir()
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        assert (Path(cmd[cmd.index("-srcfolder") + 1]) / "Plume.app").is_dir()
+        Path(cmd[-1]).write_bytes(b"image")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    dmg = archive.pack_dmg(app, tmp_path / "n", "plume-1.2.3-macos-arm64", tmp_path / "out", run=run,
+                           copy=archive._copytree)
+    assert dmg.name == "plume-1.2.3-macos-arm64.dmg"
+    assert ran[0][:2] == ["hdiutil", "create"] and "UDZO" in ran[0]
+    assert archive.verify(dmg) == dmg
+    with pytest.raises(FileExistsError):
+        archive.pack_dmg(app, tmp_path / "n", "plume-1.2.3-macos-arm64", tmp_path / "out", run=run)
+
+
+def test_pack_dmg_refuses_a_folder_that_is_not_an_app(archive, tmp_path):
+    (tmp_path / "n").mkdir()
+    with pytest.raises(FileNotFoundError):
+        archive.pack_dmg(tmp_path, tmp_path / "n", "p", tmp_path / "out", run=lambda *a, **k: pytest.fail("ran"))
 
 
 # ------------------------------------------------------------------ the workflow
@@ -208,3 +475,32 @@ def test_the_build_checks_the_unpacked_archive_with_no_audio_consent():
     assert "archive.py unpack" in check
     assert "--selfcheck" in check
     assert "PLUME_ALLOW_AUDIO=" not in build
+
+
+def test_the_mac_build_signs_then_checks_inside_the_app_on_the_dmg():
+    build = _jobs(WORKFLOW.read_text(encoding="utf-8"))["build"]
+    sign = build.index("packaging/macsign.py")
+    pack = build.index("archive.py dmg")
+    check = build.split("Self-check inside the unpacked archive", 1)[1].split("- name:", 1)[0]
+    assert sign < pack < build.index("Self-check inside the unpacked archive")
+    assert "packaging/entitlements.plist" in build
+    assert "archive.py verify" in check and "hdiutil attach" in check
+    assert "-readonly" in check
+    assert "Plume.app/Contents/MacOS/plume" in check and "--expect-app" in check
+    assert "codesign --verify --deep --strict" in check
+
+
+def test_the_build_ships_no_ffmpeg_and_checks_for_notices_and_both_windows_programs():
+    build = _jobs(WORKFLOW.read_text(encoding="utf-8"))["build"]
+    install = build.split("Install with the pins", 1)[1].split("- name:", 1)[0]
+    assert "imageio-ffmpeg" not in install
+    check = build.split("Self-check inside the unpacked archive", 1)[1].split("- name:", 1)[0]
+    assert "--expect-ffmpeg=0" in check and "--expect-ffmpeg=1" not in check
+    assert "notices/THIRD-PARTY-NOTICES.txt" in check
+    assert "plume-cli.exe" in check and "Plume.exe" in check
+
+
+def test_the_dmg_is_kept_and_reaches_the_draft():
+    jobs = _jobs(WORKFLOW.read_text(encoding="utf-8"))
+    assert "release/*.dmg" in jobs["build"]
+    assert "*.dmg" in jobs["release"]

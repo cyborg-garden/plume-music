@@ -15,6 +15,8 @@ an agent hear its own work with no speakers, no DAW and no GPU.
 
 ## Quickstart
 
+The app for Mac, Windows and Linux, and this command-line route, are both in [docs/install.md](docs/install.md).
+
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -e .
 # or: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e .

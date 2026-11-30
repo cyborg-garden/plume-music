@@ -395,30 +395,82 @@ def test_the_dmg_holds_the_app_a_link_to_applications_and_the_notices(archive, t
     (tmp_path / "n").mkdir()
     (tmp_path / "n" / "THIRD-PARTY-NOTICES.txt").write_text("x")
     staged = archive.stage_dmg(app, tmp_path / "n", tmp_path / "stage", copy=archive._copytree)
-    assert sorted(p.name for p in staged.iterdir()) == ["Applications", "Plume.app", "notices"]
+    assert sorted(p.name for p in staged.iterdir()) == [".VolumeIcon.icns", "Applications", "Plume.app", "notices"]
+    assert (staged / ".VolumeIcon.icns").read_bytes() == (PACKAGING / "icon" / "plume.icns").read_bytes()
     assert os.readlink(staged / "Applications") == "/Applications"
     assert (staged / "Plume.app" / "Contents" / "Resources" / "libpython3.12.dylib").is_symlink()
 
 
+def _fake_run(ran, fail=None):
+    def run(cmd, **kw):
+        ran.append(cmd)
+        if cmd[:2] == ["hdiutil", "create"]:
+            assert (Path(cmd[cmd.index("-srcfolder") + 1]) / ".VolumeIcon.icns").is_file()
+        if cmd[:2] == ["hdiutil", "convert"]:
+            Path(cmd[-1]).write_bytes(b"image")
+        bad = fail is not None and cmd[0] == fail
+        return SimpleNamespace(returncode=1 if bad else 0, stderr="nope" if bad else "")
+    return run
+
+
 @pytest.mark.skipif(os.name == "nt", reason="an app bundle is a macOS layout")
-def test_pack_dmg_runs_hdiutil_and_writes_a_checksum(archive, tmp_path):
+def test_pack_dmg_sets_the_volume_icon_then_compresses(archive, tmp_path):
     app = _fake_app(tmp_path)
     (tmp_path / "n").mkdir()
     ran = []
-
-    def run(cmd, **kw):
-        ran.append(cmd)
-        assert (Path(cmd[cmd.index("-srcfolder") + 1]) / "Plume.app").is_dir()
-        Path(cmd[-1]).write_bytes(b"image")
-        return SimpleNamespace(returncode=0, stderr="")
-
+    run = _fake_run(ran)
     dmg = archive.pack_dmg(app, tmp_path / "n", "plume-1.2.3-macos-arm64", tmp_path / "out", run=run,
                            copy=archive._copytree)
     assert dmg.name == "plume-1.2.3-macos-arm64.dmg"
-    assert ran[0][:2] == ["hdiutil", "create"] and "UDZO" in ran[0]
+    assert [c[:2] for c in ran] == [["hdiutil", "create"], ["hdiutil", "attach"],
+                                    ["xattr", "-wx"], ["hdiutil", "detach"], ["hdiutil", "convert"]]
+    create, attach, icon, detach, convert = ran
+    assert "UDRW" in create and "-nobrowse" in attach and "-readwrite" in attach
+    mount = attach[attach.index("-mountpoint") + 1]
+    assert icon[-1] == mount and detach[-1] == mount
+    assert convert[convert.index("-format") + 1] == "UDZO" and convert[-1] == str(dmg)
     assert archive.verify(dmg) == dmg
     with pytest.raises(FileExistsError):
         archive.pack_dmg(app, tmp_path / "n", "plume-1.2.3-macos-arm64", tmp_path / "out", run=run)
+
+
+def test_the_finder_info_sets_only_the_custom_icon_flag(archive):
+    info = bytes.fromhex(archive.CUSTOM_ICON_FINDER_INFO)
+    assert len(info) == 32
+    assert int.from_bytes(info[8:10], "big") == 0x0400
+    assert info[:8] + info[10:] == bytes(30)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an app bundle is a macOS layout")
+def test_pack_dmg_detaches_even_when_the_icon_step_fails(archive, tmp_path):
+    app = _fake_app(tmp_path)
+    (tmp_path / "n").mkdir()
+    ran = []
+    with pytest.raises(OSError, match="volume icon"):
+        archive.pack_dmg(app, tmp_path / "n", "p", tmp_path / "out", run=_fake_run(ran, fail="xattr"),
+                         copy=archive._copytree)
+    assert ran[-1][:2] == ["hdiutil", "detach"]
+    assert not (tmp_path / "out" / "p.dmg").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs hdiutil")
+def test_a_real_dmg_mounts_with_the_custom_icon_flag(archive, tmp_path):
+    app = _fake_app(tmp_path)
+    (tmp_path / "n").mkdir()
+    (tmp_path / "n" / "THIRD-PARTY-NOTICES.txt").write_text("x")
+    dmg = archive.pack_dmg(app, tmp_path / "n", "p", tmp_path / "out", copy=archive._copytree)
+    mnt = tmp_path / "mnt"
+    mnt.mkdir()
+    subprocess.run(["hdiutil", "attach", str(dmg), "-readonly", "-nobrowse", "-noautoopen",
+                    "-mountpoint", str(mnt)], check=True, capture_output=True)
+    try:
+        info = subprocess.run(["xattr", "-px", "com.apple.FinderInfo", str(mnt)],
+                              check=True, capture_output=True, text=True).stdout
+        assert bytes.fromhex("".join(info.split()))[8] & 0x04
+        assert (mnt / ".VolumeIcon.icns").read_bytes()[:4] == b"icns"
+        assert (mnt / "Plume.app" / "Contents" / "Info.plist").is_file()
+    finally:
+        subprocess.run(["hdiutil", "detach", str(mnt)], capture_output=True)
 
 
 def test_pack_dmg_refuses_a_folder_that_is_not_an_app(archive, tmp_path):

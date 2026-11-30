@@ -1,12 +1,14 @@
 """The in-bundle check of a one-folder build.  Runs inside the frozen program.
 
-    plume --selfcheck [--ci] [--expect-ffmpeg=0|1] [--out=result.json]
+    plume --selfcheck [--ci] [--expect-ffmpeg=0|1] [--expect-app] [--out=result.json]
 
 It opens no audio stream and makes no sound, and no child it starts is given the
 consent to open a device.  ``--ci`` adds the checks that ask the audio and MIDI
 drivers what is there, which only lists them; without it those are skipped.  The
 take is a simulated one: ``plume make``, ``render`` and ``simlead``, each started
-the way the page starts a take.
+the way the page starts a take.  ``--expect-app`` fails the run unless it is
+inside a macOS ``Plume.app``, so a check meant for the app cannot pass on the
+bare folder.
 
 Exit 0 when every check passes, 1 when one fails.  The JSON report goes to stdout,
 and to ``--out`` when given.
@@ -212,6 +214,47 @@ def ffmpeg(expect: bool | None):
     return out
 
 
+@check("notices inside the bundle")
+def bundled_notices():
+    import notices
+
+    folder = Path(sys._MEIPASS) / "notices"  # noqa: SLF001
+    missing = notices.check(folder)
+    if missing:
+        raise RuntimeError(f"missing: {missing}")
+    licences = sorted(p.name for p in (folder / "licenses").iterdir() if p.is_dir())
+    return {"files": sum(1 for p in folder.rglob("*") if p.is_file()), "licenses": licences}
+
+
+def _app_bundle() -> Path | None:
+    """The ``Plume.app`` this program runs from, or None."""
+    for parent in Path(sys.executable).resolve().parents:
+        if parent.suffix == ".app":
+            return parent
+    return None
+
+
+@check("macOS app bundle: identity and mic usage string")
+def app_bundle(expect: bool):
+    import plistlib
+
+    app = _app_bundle()
+    if app is None:
+        if expect:
+            raise RuntimeError(f"not inside a .app: {sys.executable}")
+        return "skip: not inside a .app"
+    with open(app / "Contents" / "Info.plist", "rb") as f:
+        info = plistlib.load(f)
+    want = {"CFBundleIdentifier": "garden.cyborg.plume", "CFBundleDisplayName": "Plume"}
+    wrong = {k: info.get(k) for k, v in want.items() if info.get(k) != v}
+    if wrong or not info.get("NSMicrophoneUsageDescription"):
+        raise RuntimeError(f"Info.plist: wrong {wrong}, mic string {info.get('NSMicrophoneUsageDescription')!r}")
+    if not (app / "Contents" / "Resources" / "notices" / "THIRD-PARTY-NOTICES.txt").is_file():
+        raise RuntimeError("no notices in Contents/Resources")
+    return {"app": app.name, "version": info.get("CFBundleShortVersionString"),
+            "executable": info.get("CFBundleExecutable")}
+
+
 @check("child launch: the page's argv starts this program")
 def child_launch():
     from plume import oscompat
@@ -375,9 +418,15 @@ def gui_http(tmp: Path):
     return {**seen, "stage_seconds": stages}
 
 
+#: The page server binds in well under a second.  Inside a macOS .app the stdlib's bind
+#: can stall 35 s on a host name lookup; gui._Server skips it.  A bind slower than this
+#: means that stall is back.
+MAX_BIND_S = 10.0
+
+
 @check("cold start: a fresh process until the page answers (three runs, seconds)")
 def page_ready_time():
-    runs = []
+    runs, binds = [], []
     for _ in range(3):
         began = time.perf_counter()
         done = subprocess.run(_child("--selfcheck-page-ready"), stdin=subprocess.DEVNULL, capture_output=True,
@@ -385,7 +434,49 @@ def page_ready_time():
         runs.append(round(time.perf_counter() - began, 2))
         if done.returncode != 0 or json.loads(done.stdout).get("page") != 200:
             raise RuntimeError(f"exit {done.returncode}: {done.stdout[-200:]} {done.stderr[-400:]}")
-    return {"runs": runs, "inside_child": json.loads(done.stdout)}
+        binds.append(json.loads(done.stdout)["bind_s"])
+    if max(binds) > MAX_BIND_S:
+        raise RuntimeError(f"the page server took {max(binds)} s to bind: {binds}")
+    return {"runs": runs, "bind_s": binds, "inside_child": json.loads(done.stdout)}
+
+
+def _console_state() -> dict:
+    """Whether this process has a console, and whether that console has a window.  Windows."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ids = (ctypes.c_ulong * 4)()
+    attached = kernel32.GetConsoleProcessList(ids, 4)
+    return {"has_console": attached > 0, "console_window": bool(kernel32.GetConsoleWindow())}
+
+
+@check("windowed program (Windows): its take stops on Ctrl-Break")
+def windowed_stop(tmp: Path):
+    if sys.platform != "win32":
+        return "skip: Windows only"
+    import plume_entry
+
+    windowed = Path(sys.executable).with_name(plume_entry.WINDOWED_EXE)
+    if not windowed.is_file():
+        raise RuntimeError(f"no {plume_entry.WINDOWED_EXE} beside {Path(sys.executable).name}")
+    work = tmp / "windowed"
+    work.mkdir()
+    # Started with no console of its own handed down, as Explorer starts it.
+    done = subprocess.run([str(windowed), "--selfcheck-hidden-stop", str(work)], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=180,
+                          creationflags=getattr(subprocess, "DETACHED_PROCESS", 0x8))
+    report = work / "report.json"
+    if not report.is_file():
+        raise RuntimeError(f"exit {done.returncode}, no report: "
+                           f"{(work / 'wait.log').read_text(errors='replace')[-300:] if (work / 'wait.log').exists() else ''}")
+    doc = json.loads(report.read_text(encoding="utf-8"))
+    doc["windowed_exit"] = done.returncode
+    if Path(doc["executable"]).name.lower() != plume_entry.CONSOLE_EXE.lower():
+        raise RuntimeError(f"the windowed program ran {doc['executable']}, not {plume_entry.CONSOLE_EXE}")
+    doc["executable"] = Path(doc["executable"]).name
+    if not doc["console"]["has_console"] or doc.get("handled") != "SIGBREAK" or done.returncode != 0:
+        raise RuntimeError(json.dumps(doc))
+    return doc
 
 
 # ------------------------------------------------------------------------ child verbs
@@ -415,6 +506,34 @@ def _child_page_ready() -> int:
     print(json.dumps({"page": status, "import_s": round(imported - began, 2),
                       "bind_s": round(bound - imported, 2), "answer_s": round(answered - bound, 2)}))
     return 0
+
+
+def _child_hidden_stop(folder: str) -> int:
+    """What the windowed program's console program does: start a take the page's way,
+    then end it with the page's interrupt.  The report goes to ``folder``."""
+    from plume import oscompat
+
+    work = Path(folder)
+    marker, ready = work / "interrupted.txt", work / "ready.txt"
+    doc = {"executable": sys.executable, "console": _console_state()}
+    proc = _popen_like_start(_child("--selfcheck-wait", str(ready), str(marker)), work / "wait.log")
+    try:
+        deadline = time.monotonic() + 60
+        while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        try:
+            oscompat.interrupt(proc)
+        except OSError as e:
+            doc["interrupt_error"] = f"{type(e).__name__}: {e}"
+        doc["exit"] = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        doc["exit"] = "timeout"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    doc["handled"] = marker.read_text() if marker.exists() else None
+    (work / "report.json").write_text(json.dumps(doc), encoding="utf-8")
+    return 0 if doc["handled"] else 1
 
 
 def _child_report() -> int:
@@ -451,10 +570,13 @@ def run(argv: list[str]) -> int:
         return _child_page_ready()
     if verb == "--selfcheck-wait":
         return _child_wait(argv[1], argv[2])
+    if verb == "--selfcheck-hidden-stop":
+        return _child_hidden_stop(argv[1])
     if verb != "--selfcheck":
         print(f"unknown self-check verb {verb}", file=sys.stderr)
         return 2
     ci = "--ci" in argv
+    expect_app = "--expect-app" in argv
     expect = None
     out = None
     for a in argv[1:]:
@@ -475,6 +597,8 @@ def run(argv: list[str]) -> int:
         _run_check(soundfile_roundtrip, tmp)
         _run_check(devices, ci)
         _run_check(ffmpeg, expect)
+        _run_check(bundled_notices)
+        _run_check(app_bundle, expect_app)
         _run_check(child_launch)
         _run_check(child_command)
         _run_check(child_inputs, ci)
@@ -482,6 +606,7 @@ def run(argv: list[str]) -> int:
         _run_check(simulated_take, tmp)
         _run_check(gui_http, tmp)
         _run_check(page_ready_time)
+        _run_check(windowed_stop, tmp)
     failed = [r["check"] for r in RESULTS if r["status"] == "fail"]
     doc = {"ok": not failed, "failed": failed, "seconds": round(time.perf_counter() - began, 2),
            "results": RESULTS}

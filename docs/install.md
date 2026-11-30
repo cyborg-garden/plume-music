@@ -8,8 +8,9 @@ There are two ways in, and they are equal. Pick the one that fits you.
   scripts and anyone who lives in a terminal.
 
 The app carries the command line inside it too. Route 2 gives you nearly the
-same plume when you install the extras it names below. Route 2 also brings
-the video tool behind "Add a video", which the app leaves out.
+same plume when you install the extras it names below. The app carries no
+ffmpeg, so "Add a video" there needs one already on the computer. Route 2
+brings its own.
 
 ## What has been tried
 

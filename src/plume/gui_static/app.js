@@ -9,6 +9,7 @@ import { audioTime, axisSpans, axisTime, axisX, hitBoxes, lineSpans, nextIndex, 
 import { closedWords, lostWords, pinnedRoute, quitStep, reopenWords, routeOf } from '/static/session.js';
 import { pageTitle, parseGuide, renderGuide } from '/static/guide.js';
 import { isWorking, placeWords, videoView } from '/static/video.js';
+import { AGENT_ASKS, AGENT_MESSAGE, BAND_MID_LINE, CHANNELS_LINE, MUTE_LINE, dawGear, dawOf, dawState } from '/static/connectors.js';
 import { BAND_IN_INPUT_LINE, BAND_IN_MIC_LINE, DIRECT_LINE, FADING_LINE, NO_ENDING, ROOM_END_LINE, PHONES_OUTPUT_LINE, ROOM_OUTPUT_LINE, SEND_LINE, WIRELESS_LINE, askingLine, bandInInput, bandInMic, countWords, delayLine, endLine, endedNote, isFading, isRunning, keyLine, landing, meterShare, movedOutput, routeLine, sendDelayLine, settledLine, setupTrouble, setupView, signView, stageWords, styleName, watchEnding, youView } from '/static/live.js';
 
 const $ = function (id) { return document.getElementById(id); };
@@ -20,7 +21,7 @@ const S = { csrf: '', take: null, selected: null, roastOn: true, screen: 'loadin
   home: null, homeTurn: 0, homeNote: '', settingsNote: '', form: { device: null, channel: null },
   setup: null, setupTurn: 0, listening: false, listenSlow: false, answering: false, ending: NO_ENDING,
   guide: null, videos: {}, videoTurns: {}, videoTimers: {}, videoSending: null, dropping: false,
-  app: false, closed: false, quitArmed: false, quitting: false };
+  app: false, closed: false, quitArmed: false, quitting: false, daw: null };
 
 function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function save(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } }
@@ -518,7 +519,7 @@ function showRoute() {
   if (route.name === 'take') openRecord(route.id);
   else if (route.name === 'takes') openShelf();
   else if (route.name === 'live') openLive();
-  else if (route.name === 'settings') openSettings();
+  else if (route.name === 'settings') openSettings(route.section);
   else if (route.name === 'guide') openGuide(route.page);
   else openHome();
 }
@@ -540,6 +541,11 @@ function goSettings() {
   S.settingsNote = '';
   if (location.hash !== '#/settings') history.pushState(null, '', '#/settings');
   openSettings();
+}
+function goConnectors() {
+  S.settingsNote = '';
+  if (location.hash !== '#/settings/connectors') history.pushState(null, '', '#/settings/connectors');
+  openSettings('connectors');
 }
 function goGuide(page) {
   const where = page ? '#/guide/' + page : '#/guide';
@@ -1104,7 +1110,7 @@ function drawSummary() {
   if (!S.home) return;
   const line = routeLine(chosenDevice(), channelNow(), $('set-key').value.trim(), '', outputName(), bandInPhones());
   /* Said at home too, so a band muted for a DAW is never a surprise. */
-  const midi = !midiOn() ? '' : (midiDoc().choice === 'only' ? ', band only through a DAW' : ', band through a DAW');
+  const midi = midiOn() ? dawGear(midiDoc().choice, dawChosen()) : '';
   $('home-gear').textContent = line + midi;
 }
 /* What she plays, if she wants to say: saved as it changes, like the DAW choice, and never sent
@@ -1142,7 +1148,47 @@ function drawMidi() {
   $('midi-out').checked = on;
   $('midi-only-row').hidden = !on;
   $('midi-only').checked = on && doc.choice === 'only';
+  $('midi-only-words').hidden = !on;
   $('midi-words').textContent = doc.problem || MIDI_LINE;
+  /* Once she has said which DAW, its steps say this already, more exactly. */
+  $('midi-words').hidden = !doc.problem && !!dawChosen();
+  $('daw-state').textContent = dawState(on, doc.problem, dawChosen());
+  drawDaw();
+}
+/* Which DAW she uses, asked first in the DAW connector. Kept in this browser only: it changes
+   the words shown here, never what a take does. */
+function dawChosen() { const daw = dawOf(S.daw || load('plume-daw')); return daw ? daw.id : null; }
+function drawDaw() {
+  const daw = dawOf(dawChosen());
+  ['ableton', 'logic', 'other'].forEach(function (id) { $('daw-' + id).setAttribute('aria-pressed', String(!!daw && daw.id === id)); });
+  $('daw-guide').hidden = !daw;
+  const steps = $('daw-steps');
+  steps.textContent = '';
+  if (!daw) return;
+  daw.steps.forEach(function (words) { const li = document.createElement('li'); li.textContent = words; steps.appendChild(li); });
+  $('daw-untried').textContent = daw.untried;
+}
+function pickDaw(id) {
+  S.daw = id;
+  save('plume-daw', id);
+  drawMidi();
+  drawSummary();
+}
+/* The agent's message, ready to paste. Copying is the only thing this does. */
+async function copyAgentMessage() {
+  const note = $('agent-copy-note');
+  let copied = false;
+  try { await navigator.clipboard.writeText(AGENT_MESSAGE); copied = true; } catch (e) { /* said below */ }
+  note.textContent = copied ? 'Copied. Paste it into your agent.' : 'Select the words above and copy them.';
+}
+function drawConnectorWords() {
+  $('daw-channels').textContent = CHANNELS_LINE;
+  $('midi-only-words').textContent = MUTE_LINE;
+  $('daw-band-mid').textContent = BAND_MID_LINE;
+  $('agent-message').textContent = AGENT_MESSAGE;
+  const asks = $('agent-asks');
+  asks.textContent = '';
+  AGENT_ASKS.forEach(function (words) { const li = document.createElement('li'); li.textContent = '\u201C' + words + '\u201D'; asks.appendChild(li); });
 }
 function midiChoice() { return !$('midi-out').checked ? 'off' : ($('midi-only').checked ? 'only' : 'out'); }
 async function sendMidi(choice) {
@@ -1234,11 +1280,13 @@ function openHome() {
 }
 /* Only ever by asking: nothing here opens a device, and a take that is running keeps what it was
    started with, so while one runs this is the take's screen instead. */
-function openSettings() {
+function openSettings(section) {
   if (isRunning(S.live)) { history.replaceState(null, '', '#/live'); openLive(); return; }
   arriveAt('settings');
   drawSettings();
   drawSettingsNote();
+  /* Connectors is a part of Settings with an address of its own, so home can point at it. */
+  if (section === 'connectors') $('connectors').scrollIntoView({ block: 'start' });
   /* A device plugged in since the page opened shows up here. */
   loadHome();
 }
@@ -1770,7 +1818,10 @@ $('nav-takes').addEventListener('click', goShelf);
   $('nav-settings').addEventListener('click', goSettings);
   $('settings-done').addEventListener('click', goHome);
   $('nav-guide').addEventListener('click', function () { goGuide(null); });
-  $('settings-terminal').addEventListener('click', function () { goGuide('terminal'); });
+  $('home-connectors').addEventListener('click', goConnectors);
+  $('agent-guide').addEventListener('click', function () { goGuide('terminal'); });
+  $('agent-copy').addEventListener('click', copyAgentMessage);
+  ['ableton', 'logic', 'other'].forEach(function (id) { $('daw-' + id).addEventListener('click', function () { pickDaw(id); }); });
   $('nav-live').addEventListener('click', goLive);
   $('start').addEventListener('click', pressStart);
   $('set-sound').addEventListener('change', function () { save('plume-sound', $('set-sound').value); });
@@ -1869,6 +1920,7 @@ $('nav-takes').addEventListener('click', goShelf);
   });
   S.csrf = takePageKey();
   reflectTheme();
+  drawConnectorWords();
   let session;
   try { session = await api('/api/session'); } catch (err) { problem(err); return; }
   /* Only an app's page has Quit: a bridge someone runs themselves is theirs to end. */

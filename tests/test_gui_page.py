@@ -68,7 +68,7 @@ def run_page(tmp_path, docs, body, **options):
     """Run ``body`` against the real app.js.  Only the import paths change, for Node."""
     work = tmp_path / "page"
     work.mkdir(exist_ok=True)
-    for name in ("app", "stone", "layout", "session", "live", "guide", "video"):
+    for name in ("app", "stone", "layout", "session", "live", "guide", "video", "connectors"):
         source = (STATIC / f"{name}.js").read_text()
         (work / f"{name}.mjs").write_text(re.sub(r"'/static/(\w+)\.js'", r"'./\1.mjs'", source))
     assert "/static/" not in (work / "app.mjs").read_text()
@@ -2091,7 +2091,7 @@ def test_home_is_start_a_stone_and_a_line(tmp_path, docs):
     home = html[html.index('<main id="home"'):html.index('<main id="settings"')]
     assert set(re.findall(r'\bid="([^"]+)"', home)) == {"home", "start", "home-elsewhere", "elsewhere-text", "elsewhere-stop",
                                                         "home-note", "home-gear", "home-stone", "home-style-row",
-                                                        "home-style"}
+                                                        "home-style", "home-connectors"}
     out = run_page(tmp_path, docs, "return { screen: page.screen(), gear: $('home-gear').textContent, note: $('home-note').hidden };")
     assert out == {"screen": "home", "gear": "Test Interface, channel 1", "note": True}
 
@@ -2726,10 +2726,12 @@ def test_the_last_guide_page_offers_no_next(tmp_path, docs):
     assert out["title"] == "Troubleshooting" and out["next"] == ""
 
 
-def test_settings_has_one_quiet_way_to_the_terminal_page(tmp_path, docs):
+def test_the_coding_agent_connector_keeps_a_way_to_the_guide_page(tmp_path, docs):
+    html = (STATIC / "index.html").read_text()
+    assert 'id="settings-terminal"' not in html, "the old link is replaced by the connector"
     out = run_page(tmp_path, docs, f"""
         $('nav-settings').click(); await page.settle();
-        $('settings-terminal').click(); await page.settle();
+        $('agent-guide').click(); await page.settle();
         return {GUIDE};""")
     assert out["hash"] == "#/guide/terminal" and out["title"] == "From a terminal or a coding agent"
 
@@ -3499,3 +3501,253 @@ def test_a_plume_with_no_browser_stops_offering_a_fresh_tab(tmp_path, docs):
                    address="", keyless="refused", reopens="none")
     assert out["offer"] is False
     assert "cannot open a tab" in out["note"] and "open Plume again" in out["note"]
+
+
+# ------------------------------------------------------------------ connectors
+
+CONNECTORS_JS = STATIC / "connectors.js"
+
+
+def _js_list(name):
+    """A list of strings from connectors.js, read the way the page reads it."""
+    return json.loads(subprocess.run(
+        [NODE, "--input-type=module", "-e",
+         f"import * as c from {json.dumps(CONNECTORS_JS.as_uri())}; console.log(JSON.stringify(c.{name}));"],
+        capture_output=True, text=True, check=True, timeout=60).stdout)
+
+
+DAW = """{ steps: $('daw-steps').children.map((c) => c.textContent), guide: !$('daw-guide').hidden,
+  untried: $('daw-untried').textContent, channels: $('daw-channels').textContent,
+  pressed: ['ableton', 'logic', 'other'].filter((id) => $('daw-' + id).getAttribute('aria-pressed') === 'true'),
+  state: $('daw-state').textContent, gear: $('home-gear').textContent, stored: page.local.map.get('plume-daw') || null,
+  posts: page.calls.filter((c) => c.method === 'POST').map((c) => c.path), midiWords: !$('midi-words').hidden }"""
+
+
+def _section(html, start, end_tag="</section>"):
+    part = html[html.index(start):]
+    return part[:part.index(end_tag)]
+
+
+def test_connectors_sit_in_settings_with_the_daw_and_the_agent_folded_away():
+    settings = _settings_html()
+    section = _section(settings, '<section id="connectors"')
+    assert ">Connectors</h2>" in section
+    assert section.index('id="midi-more"') < section.index('id="agent-more"')
+    # The two switches moved here and kept their ids, so the bridge and older tests still find them.
+    daw = section[section.index('id="midi-more"'):section.index('id="agent-more"')]
+    for needed in ('id="daw-ableton"', 'id="daw-logic"', 'id="daw-other"', 'id="midi-out"', 'id="midi-only"',
+                   ">Ableton Live<", ">Logic Pro<", ">Another DAW<", "Band plays through a DAW (MIDI)",
+                   "Mute plume's own band"):
+        assert needed in daw, needed
+    assert daw.index('id="daw-choices"') < daw.index('id="daw-steps"') < daw.index('id="midi-out"')
+    assert "<details" in section and " open" not in section and "checked" not in section
+    assert settings.count('id="midi-out"') == 1
+
+
+def test_the_daw_row_asks_which_daw_before_any_steps(tmp_path, docs):
+    _midi(docs)
+    out = run_page(tmp_path, docs, f"$('nav-settings').click(); await page.settle(); return {DAW};")
+    assert out["guide"] is False and out["steps"] == [] and out["pressed"] == [] and out["midiWords"]
+    assert out["state"] == "Off" and out["posts"] == []
+
+
+@pytest.mark.parametrize("daw,first_word,says,untried", [
+    ("ableton", "Turn on Band plays through a DAW", "Link, Tempo & MIDI", "Not yet tried with a real copy of Live."),
+    ("logic", "Turn on Band plays through a DAW", "MIDI In Channel", "Not yet tried in Logic."),
+    ("other", "Turn on Band plays through a DAW", "the MIDI input called plume", "Not yet tried in a real DAW.")])
+def test_picking_a_daw_gives_its_own_numbered_steps(tmp_path, docs, daw, first_word, says, untried):
+    _midi(docs)
+    out = run_page(tmp_path, docs, f"""
+        $('nav-settings').click(); await page.settle();
+        $('daw-{daw}').click(); await page.settle();
+        return {DAW};""")
+    assert out["guide"] and out["pressed"] == [daw] and out["stored"] == daw
+    assert 3 <= len(out["steps"]) <= 5
+    assert out["steps"][0].startswith(first_word)
+    assert any(says in step for step in out["steps"])
+    assert out["untried"] == untried
+    channels = out["channels"].replace("\u00a0", " ")
+    assert channels.startswith("Channels: 1 bass") and channels.endswith("7 other, 10 drums.")
+    # The general line under the switch gives way to the steps, which say it more exactly.
+    assert out["midiWords"] is False
+    # Choosing a DAW is only words on this page: nothing is sent, and the band stays where it was.
+    assert out["posts"] == [] and out["state"] == "Off"
+
+
+def test_the_ableton_steps_say_only_what_the_docs_say():
+    playing = (Path(__file__).resolve().parents[1] / "docs" / "PLAYING.md").read_text()
+    recipe = " ".join(playing[playing.index("**In Ableton Live 12**"):playing.index("**Timing.**")].split())
+    for words in ("Link, Tempo & MIDI", "Track on", "Leave Sync and Remote off", "MIDI From", "Monitor to In",
+                  "Drum Rack on channel 10", "Arm the tracks"):
+        assert words in recipe
+    logic = " ".join((Path(__file__).resolve().parents[1] / "docs" / "daw" / "logic.md").read_text().split())
+    for words in ("MIDI In Channel", "MIDI In Port", "leave it on All", "Track > Configure Track Header > Record Enable",
+                  "Record-enable all eight tracks", "File > Save as Template", "start plume first, then open the project",
+                  "Status: untested in Logic"):
+        assert words in logic
+
+
+def test_a_remembered_daw_comes_back_and_a_strange_one_is_no_choice(tmp_path, docs):
+    _midi(docs, "out")
+    out = run_page(tmp_path, docs, f"""
+        page.local.map.set('plume-daw', 'logic');
+        $('nav-settings').click(); await page.settle();
+        const kept = {DAW};
+        page.local.map.set('plume-daw', '<b>cubase</b>');
+        $('nav-takes').click(); await page.settle(); $('nav-settings').click(); await page.settle();
+        return {{ kept, strange: {DAW} }};""")
+    assert out["kept"]["pressed"] == ["logic"] and out["kept"]["guide"]
+    assert out["kept"]["state"] == "On, Logic Pro" and out["kept"]["gear"].endswith(", band through Logic Pro")
+    assert out["strange"]["pressed"] == [] and not out["strange"]["guide"]
+    assert out["strange"]["state"] == "On" and out["strange"]["gear"].endswith(", band through a DAW")
+
+
+def test_a_daw_choice_that_cannot_be_kept_still_shows_its_steps(tmp_path, docs):
+    _midi(docs)
+    out = run_page(tmp_path, docs, f"""
+        Object.defineProperty(globalThis, 'localStorage', {{ get() {{ throw new Error('blocked'); }}, configurable: true }});
+        $('nav-settings').click(); await page.settle();
+        $('daw-ableton').click(); await page.settle();
+        return {DAW.replace("page.local.map.get('plume-daw') || null", "null")};""")
+    # Nothing could be kept, but the steps still come: the choice lasts as long as the page.
+    assert out["pressed"] == ["ableton"] and out["guide"] and len(out["steps"]) == 5 and out["posts"] == []
+
+
+def test_home_names_the_daw_once_the_band_goes_through_it(tmp_path, docs):
+    _midi(docs)
+    out = run_page(tmp_path, docs, f"""
+        page.local.map.set('plume-daw', 'ableton');
+        $('nav-settings').click(); await page.settle();
+        $('midi-out').checked = true; $('midi-out').fire('change'); await page.settle();
+        const on = {DAW};
+        $('midi-only').checked = true; $('midi-only').fire('change'); await page.settle();
+        const only = {{ ...{DAW}, words: $('midi-only-words').textContent, shown: !$('midi-only-words').hidden }};
+        $('settings-done').click(); await page.settle();
+        return {{ on, only, home: $('home-gear').textContent, said: page.posts('midi') }};""")
+    assert out["said"] == [{"midi": "out"}, {"midi": "only"}]
+    assert out["on"]["state"] == "On, Ableton Live" and out["on"]["gear"].endswith(", band through Ableton Live")
+    assert out["only"]["gear"].endswith(", band only through Ableton Live")
+    assert out["only"]["shown"] and "headphones" in out["only"]["words"]
+    assert out["home"].endswith(", band only through Ableton Live")
+
+
+def test_a_daw_that_cannot_be_had_says_so_on_its_row(tmp_path, docs):
+    _midi(docs, "off", guitake.MIDI_NO_PORT)
+    out = run_page(tmp_path, docs, f"$('nav-settings').click(); await page.settle(); return {DAW};")
+    assert out["state"] == "Not on this computer"
+
+
+AGENT = """{ message: $('agent-message').textContent, asks: $('agent-asks').children.map((c) => c.textContent),
+  note: $('agent-copy-note').textContent, copied: globalThis.copied || [],
+  posts: page.calls.filter((c) => c.method === 'POST').map((c) => c.path) }"""
+
+
+def test_the_coding_agent_row_has_a_message_to_paste_and_what_to_ask_next(tmp_path, docs):
+    html = _settings_html()
+    agent = html[html.index('<details id="agent-more"'):]
+    agent = agent[:agent.index("</details>")]
+    assert "An agent like Claude Code can cue the band while you play." in agent
+    assert "Next: press Start, then ask your agent to" in agent
+    out = run_page(tmp_path, docs, f"""
+        Object.defineProperty(globalThis, 'navigator', {{ value: {{ clipboard: {{ writeText: async (t) => {{ (globalThis.copied = globalThis.copied || []).push(t); }} }} }}, configurable: true }});
+        $('nav-settings').click(); await page.settle();
+        $('agent-copy').click(); await page.settle();
+        return {AGENT};""")
+    message = out["message"]
+    assert message == _js_list("AGENT_MESSAGE")
+    assert out["copied"] == [message] and out["note"] == "Copied. Paste it into your agent."
+    assert len(out["asks"]) == 2 and all(a.startswith("“") for a in out["asks"])
+    assert out["posts"] == [], "copying sends nothing to plume"
+    # What docs/agents.md tells an agent, so the person never types a line of it.
+    for words in ('plume sessions --json', 'plume cue "busier" --json', "plume watch <record_dir> --every 8 --changes-only",
+                  "decisions.ndjson", "form.applied_cue", "PLUME_ALLOW_AUDIO", "you_trusted",
+                  "uv tool install --python 3.12", "plume-music", "play, midi and notes", "cyborg-garden/plume-music"):
+        assert words in message, words
+    agents = (Path(__file__).resolve().parents[1] / "docs" / "agents.md").read_text()
+    for words in ('plume sessions --json', 'plume cue "busier" --json', "--every 8 --changes-only",
+                  "form.applied_cue", "form.dropped_cue", "you_trusted"):
+        assert words in agents
+    hardware = (Path(__file__).resolve().parents[1] / "docs" / "dev" / "hardware-test.md").read_text()
+    assert "uv tool install --python 3.12 'plume-music[play,midi,notes]" in hardware
+    # It never asks the agent to make sound or to end the take: she does both in the app.
+    assert "Never start a take, never end one, and never set PLUME_ALLOW_AUDIO" in message
+
+
+def test_a_copy_the_browser_refuses_says_how_to_copy_by_hand(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        Object.defineProperty(globalThis, 'navigator', {{ value: {{}}, configurable: true }});
+        $('nav-settings').click(); await page.settle();
+        $('agent-copy').click(); await page.settle();
+        return {AGENT};""")
+    assert out["note"] == "Select the words above and copy them." and out["message"]
+
+
+def test_home_has_one_quiet_way_to_connectors(tmp_path, docs):
+    html = (STATIC / "index.html").read_text()
+    home = html[html.index('<main id="home"'):html.index('<main id="settings"')]
+    assert '<button id="home-connectors" class="textlink" type="button">Connectors</button>' in home
+    out = run_page(tmp_path, docs, """
+        let scrolled = 0;
+        $('connectors').scrollIntoView = () => { scrolled += 1; };
+        $('home-connectors').click(); await page.settle();
+        const there = { screen: page.screen(), hash: page.location.hash, scrolled };
+        page.history.go(-1); await page.settle();
+        return { there, back: page.screen(), posts: page.calls.filter((c) => c.method === 'POST').length };""")
+    assert out["there"] == {"screen": "settings", "hash": "#/settings/connectors", "scrolled": 1}
+    assert out["back"] == "home" and out["posts"] == 0
+
+
+def test_a_reload_of_connectors_stays_on_them(tmp_path, docs):
+    out = run_page(tmp_path, docs, """
+        return { screen: page.screen(), hash: page.location.hash };""", address="#/settings/connectors", stored=KEY)
+    assert out == {"screen": "settings", "hash": "#/settings/connectors"}
+
+
+def test_connectors_give_way_to_a_running_take(tmp_path, docs):
+    out = run_page(tmp_path, docs, "return { screen: page.screen(), hash: page.location.hash };",
+                   live=PLAYING, address="#/settings/connectors", stored=KEY)
+    assert out == {"screen": "live", "hash": "#/live"}
+
+
+def test_the_guide_page_for_agents_links_to_connectors(tmp_path, docs):
+    out = run_page(tmp_path, docs, """
+        $('nav-guide').click(); await page.settle();
+        page.history.pushState(null, '', '#/guide/terminal'); page.fireWindow('popstate'); await page.settle();
+        const link = $('guide-body').walk().find((e) => e.tag === 'a' && e.getAttribute('href') === '#/settings/connectors');
+        link.click(); await page.settle();
+        return { screen: page.screen(), hash: page.location.hash };""")
+    assert out == {"screen": "settings", "hash": "#/settings/connectors"}
+
+
+# ------------------------------------------------------------------ the stone mark
+
+def test_the_page_wears_plumes_stone_as_its_icon_and_beside_its_name():
+    html = (STATIC / "index.html").read_text()
+    assert '<link rel="icon" type="image/svg+xml" href="/static/icon.svg">' in html
+    assert gui.STATIC_FILES["icon.svg"] == "image/svg+xml"
+    assert "img-src 'self'" in gui._CSP
+    icon = (STATIC / "icon.svg").read_text()
+    # Static and self-contained: no script, no link out, no filter to blur at sixteen pixels.
+    assert "<script" not in icon and "href" not in icon and "<filter" not in icon and "on" + "load" not in icon
+    assert re.findall(r"https?://[^\s\"]+", icon) == ["http://www.w3.org/2000/svg"]
+    for colour in ("#071159", "#D5DEFF", "#FFC98A"):
+        assert colour in icon, "the stone icon's own colours"
+    mark = html[html.index('<button id="wordmark"'):]
+    mark = mark[:mark.index("</button>")]
+    # Drawn in the words' colour, so it reads by day and by night, with the sun as a token of both.
+    assert 'stroke="currentColor"' in mark and 'aria-hidden="true"' in mark and mark.endswith("plume")
+    css = (STATIC / "plume.css").read_text()
+    assert css.count("--sun:") == 2 and "#mark .sun { fill: var(--sun); }" in css
+
+
+def test_the_bridge_serves_the_icon_as_an_image(tmp_path, monkeypatch):
+    monkeypatch.setenv(gui.STATE_DIR_ENV, str(tmp_path / "state"))
+    srv = gui.GuiServer(roots=[tmp_path / "takes"], log=lambda line: None, lister=lambda: DEVICES,
+                        spawner=_no_spawner, sessions=lambda: []).start()
+    try:
+        client = Client(srv).login()
+        resp, body = client.get("/static/icon.svg", headers={"Sec-Fetch-Site": "same-origin"})
+    finally:
+        srv.close()
+    assert resp.status == 200 and resp.getheader("Content-Type") == "image/svg+xml"
+    assert body == (STATIC / "icon.svg").read_bytes()

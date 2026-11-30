@@ -4,6 +4,9 @@ Everything the page does, a terminal can do, and so can a coding agent that has 
 this machine. The commands below work alongside the page: a cue typed in a terminal
 reaches a take started from Start.
 
+For a coding agent, the quickest start is [Connectors](#/settings/connectors) in Settings.
+It has a message to paste into the agent that tells it how to find a take and cue it.
+
 ## The page itself
 
 - `plume gui` opens this page.

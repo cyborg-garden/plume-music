@@ -115,6 +115,9 @@ def test_only_the_first_load_jumps_to_the_pinned_take(tmp_path, came_by_link, pi
     ("", {"name": "home"}), ("#/", {"name": "home"}), ("#/takes", {"name": "takes"}),
     ("#/live", {"name": "live"}), ("#/take/0123456789abcdef", {"name": "take", "id": "0123456789abcdef"}),
     ("#/take/nothex", {"name": "home"}), ("#/take/0123456789abcdef/x", {"name": "home"}), ("#k=ab", {"name": "home"}),
+    ("#/settings", {"name": "settings"}), ("#/settings/connectors", {"name": "settings", "section": "connectors"}),
+    ("#/settings/connectors/", {"name": "home"}), ("#/settings/Connectors", {"name": "home"}),
+    ("#/settings/other", {"name": "home"}), ("#/settings/connectors/x", {"name": "home"}),
 ])
 def test_an_address_names_one_screen(tmp_path, address, want):
     assert run_js(tmp_path, "session", body=f"return session.routeOf({json.dumps(address)});") == want
@@ -280,9 +283,9 @@ def test_a_stale_key_is_told_why_and_how_to_get_one(tmp_path):
 
 #: The live screen's lost-touch hint names a command, and that line is not this test's to judge.
 LIVE_LOST_HINT = "'Lost touch with plume gui. If it has closed, plume stop still ends the take.'"
-#: Settings links to the guide page for playing from a terminal.  The link names that page and
-#: asks nothing of the player, so its label, its id and the page's name are let through.
-TERMINAL_GUIDE_LINK = (">Play from a terminal or a coding agent<", "settings-terminal", "goGuide('terminal')")
+#: The coding agent connector links to the guide page for playing from a terminal.  The link
+#: names that page and asks nothing of the player, so the page's name is let through.
+TERMINAL_GUIDE_LINK = ("goGuide('terminal')",)
 PAGE_COMMANDS = re.compile(r"plume gui|plume stop|\b(?:terminal|command|pip)\b", re.IGNORECASE)
 
 
@@ -323,8 +326,8 @@ def test_the_terminal_check_sees_a_command_however_it_is_spelled(line):
     "hint = " + LIVE_LOST_HINT + ";",
     "/* A terminal's take is the only thing that takes Start's place. */",
     "<!-- the terminal page -->",
-    "<button id=\"settings-terminal\" class=\"textlink\">Play from a terminal or a coding agent</button>",
-    "$('settings-terminal').addEventListener('click', function () { goGuide('terminal'); });",
+    "<button id=\"agent-guide\" class=\"textlink\" type=\"button\">More in the Guide</button>",
+    "$('agent-guide').addEventListener('click', function () { goGuide('terminal'); });",
     "note = 'That did not reach Plume. If it has closed, open it again.';"])
 def test_the_terminal_check_lets_through_what_asks_nothing_of_the_player(line):
     assert page_commands(line) == []
@@ -407,3 +410,56 @@ def test_no_place_is_past_the_end_of_a_recording_whose_length_is_known(tmp_path)
     (None, False)])
 def test_only_a_chart_that_spans_time_and_width_can_place_a_moment(tmp_path, axis, ok):
     assert run_js(tmp_path, "layout", body=f"return layout.axisSpans({json.dumps(axis)});") is ok
+
+
+# ------------------------------------------------------------------ connectors
+
+@pytest.mark.parametrize("href,ok", [
+    ("#/settings/connectors", True), ("#/settings", True), ("#/settings/connectorsx", False),
+    ("#/settings/connectors/x", False), ("#/settings/other", False), ("#/settings/", False)])
+def test_a_guide_page_may_link_to_connectors_and_nothing_near_it(tmp_path, href, ok):
+    out = run_js(tmp_path, "guide", body=f"return guide.safeHref({json.dumps(href)});")
+    assert out == (href if ok else None)
+
+
+def connectors_js(tmp_path, expr):
+    return run_js(tmp_path, "connectors", body=f"return {expr};")
+
+
+@pytest.mark.parametrize("choice,daw,want", [
+    ("off", "ableton", ""), ("out", None, ", band through a DAW"), ("only", None, ", band only through a DAW"),
+    ("out", "ableton", ", band through Ableton Live"), ("only", "logic", ", band only through Logic Pro"),
+    ("out", "other", ", band through a DAW"), ("out", "cubase", ", band through a DAW"), ("nonsense", "logic", "")])
+def test_home_names_the_daw_only_when_the_band_goes_through_it(tmp_path, choice, daw, want):
+    assert connectors_js(tmp_path, f"connectors.dawGear({json.dumps(choice)}, {json.dumps(daw)})") == want
+
+
+@pytest.mark.parametrize("on,problem,daw,want", [
+    (False, None, "ableton", "Off"), (True, None, None, "On"), (True, None, "logic", "On, Logic Pro"),
+    (True, None, "other", "On"), (True, "no port", "ableton", "Not on this computer"),
+    (False, "no part", None, "Not on this computer")])
+def test_the_daw_row_says_its_state_while_closed(tmp_path, on, problem, daw, want):
+    args = ", ".join(json.dumps(v) for v in (on, problem, daw))
+    assert connectors_js(tmp_path, f"connectors.dawState({args})") == want
+
+
+def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
+    daws = connectors_js(tmp_path, "connectors.DAWS")
+    assert [d["id"] for d in daws] == ["ableton", "logic", "other"]
+    assert [d["name"] for d in daws] == ["Ableton Live", "Logic Pro", "Another DAW"]
+    for daw in daws:
+        assert 3 <= len(daw["steps"]) <= 5
+        assert daw["untried"].startswith("Not yet tried") and daw["untried"].count(".") == 1
+        # The first step is always the switch, since the port is there only while a take runs.
+        assert daw["steps"][0].startswith("Turn on Band plays through a DAW")
+    assert connectors_js(tmp_path, "connectors.dawOf('nope')") is None
+    assert connectors_js(tmp_path, "connectors.dawOf('logic').name") == "Logic Pro"
+
+
+def test_the_connectors_words_follow_the_page_rules():
+    text = (STATIC / "connectors.js").read_text(encoding="utf-8")
+    words = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    assert "—" not in words and " -- " not in words, "no dashes for pauses"
+    for gear in ("/Users/", "/home/"):
+        assert gear not in words
+    assert page_commands(text) == []

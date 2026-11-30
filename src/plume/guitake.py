@@ -147,8 +147,8 @@ LATE_REPORTED = ("Try wired headphones. This output reports about {ms} ms, "
                  "and wireless ones can arrive late.")
 MIDI_PART_MISSING = ("Playing through a DAW needs plume's MIDI part, and this copy does not have it. "
                      "Install Plume with its MIDI part to use it.")
-MIDI_NO_PORT = "Plume cannot make its own MIDI port on this computer, so Play through a DAW is off."
-MIDI_FAILED = "Plume could not open its MIDI port. Try again, or turn off Play through a DAW in Settings."
+MIDI_NO_PORT = "Plume cannot make its own MIDI port on this computer, so the band cannot go through a DAW here."
+MIDI_FAILED = "Plume could not open its MIDI port. Try again, or turn off Band plays through a DAW in Settings, under Connectors."
 COUNT_LINE = "Knock or clap 8 even beats."
 COUNT_PICKUP = "A knock may not reach a pickup, so chuck muted strings."
 

@@ -3520,7 +3520,8 @@ DAW = """{ steps: $('daw-steps').children.map((c) => c.textContent), guide: !$('
   untried: $('daw-untried').textContent, channels: $('daw-channels').textContent,
   pressed: ['ableton', 'logic', 'other'].filter((id) => $('daw-' + id).getAttribute('aria-pressed') === 'true'),
   state: $('daw-state').textContent, gear: $('home-gear').textContent, stored: page.local.map.get('plume-daw') || null,
-  posts: page.calls.filter((c) => c.method === 'POST').map((c) => c.path), midiWords: !$('midi-words').hidden }"""
+  posts: page.calls.filter((c) => c.method === 'POST').map((c) => c.path), midiWords: !$('midi-words').hidden,
+  lead: $('daw-lead').textContent, bandMid: $('daw-band-mid').hidden ? null : $('daw-band-mid').textContent }"""
 
 
 def _section(html, start, end_tag="</section>"):
@@ -3553,7 +3554,7 @@ def test_the_daw_row_asks_which_daw_before_any_steps(tmp_path, docs):
 
 @pytest.mark.parametrize("daw,first_word,says,untried", [
     ("ableton", "Turn on Band plays through a DAW", "Link, Tempo & MIDI", "Not yet tried with a real copy of Live."),
-    ("logic", "Turn on Band plays through a DAW", "MIDI In Channel", "Not yet tried in Logic."),
+    ("logic", "Make a project with eight software instrument tracks", "MIDI In Channel", "Not yet tried in Logic."),
     ("other", "Turn on Band plays through a DAW", "the MIDI input called plume", "Not yet tried in a real DAW.")])
 def test_picking_a_daw_gives_its_own_numbered_steps(tmp_path, docs, daw, first_word, says, untried):
     _midi(docs)
@@ -3565,7 +3566,7 @@ def test_picking_a_daw_gives_its_own_numbered_steps(tmp_path, docs, daw, first_w
     assert 3 <= len(out["steps"]) <= 5
     assert out["steps"][0].startswith(first_word)
     assert any(says in step for step in out["steps"])
-    assert out["untried"] == untried
+    assert out["untried"] == untried and out["lead"]
     channels = out["channels"].replace("\u00a0", " ")
     assert channels.startswith("Channels: 1 bass") and channels.endswith("7 other, 10 drums.")
     # The general line under the switch gives way to the steps, which say it more exactly.
@@ -3637,16 +3638,78 @@ def test_a_daw_that_cannot_be_had_says_so_on_its_row(tmp_path, docs):
     assert out["state"] == "Not on this computer"
 
 
+def test_band_mid_is_named_only_while_the_band_goes_out_as_midi(tmp_path, docs):
+    _midi(docs)
+    out = run_page(tmp_path, docs, f"""
+        $('nav-settings').click(); await page.settle();
+        $('daw-logic').click(); await page.settle();
+        const off = {DAW};
+        $('midi-out').checked = true; $('midi-out').fire('change'); await page.settle();
+        return {{ off, on: {DAW} }};""")
+    # A take writes band.mid only with --midi-out, which Start adds only while this is on.
+    assert out["off"]["bandMid"] is None
+    assert out["on"]["bandMid"] == _js_list("BAND_MID_LINE")
+    assert out["on"]["bandMid"].startswith("Each take with this on also keeps band.mid")
+
+
+LIVE_DAW = """{ shown: !$('live-daw').hidden, title: $('live-daw-title').textContent,
+  start: $('live-daw-steps').getAttribute('start'), steps: $('live-daw-steps').children.map((c) => c.textContent),
+  details: !$('live-details').hidden }"""
+
+
+@pytest.mark.parametrize("daw,start,count", [("ableton", "2", 4), ("other", "2", 4), ("logic", "1", 1)])
+def test_the_take_screen_keeps_the_daw_steps_settings_cannot_show(tmp_path, docs, daw, start, count):
+    _midi(docs, "out")
+    out = run_page(tmp_path, docs, f"""
+        page.local.map.set('plume-daw', '{daw}');
+        $('nav-settings').click(); await page.settle();
+        const steps = $('daw-steps').children.map((c) => c.textContent);
+        page.live = {json.dumps(WAITING)};
+        await page.poll();
+        return {{ screen: page.screen(), steps, live: {LIVE_DAW} }};""")
+    live = out["live"]
+    assert out["screen"] == "live" and live["shown"] and live["details"]
+    assert live["start"] == start and len(live["steps"]) == count
+    if daw != "logic":
+        assert live["steps"] == out["steps"][1:], "the steps after Start, numbered as in Settings"
+    else:
+        assert live["steps"] == ["When you finish, press Stop here, then press stop in Logic."]
+
+
+@pytest.mark.parametrize("midi,daw", [("off", "ableton"), ("out", None)])
+def test_the_take_screen_says_nothing_of_a_daw_the_band_is_not_going_to(tmp_path, docs, midi, daw):
+    _midi(docs, midi)
+    stored = f"page.local.map.set('plume-daw', '{daw}');" if daw else ""
+    out = run_page(tmp_path, docs, f"""
+        {stored}
+        page.live = {json.dumps(PLAYING)};
+        await page.poll();
+        return {LIVE_DAW};""", address="#/live", live=PLAYING, stored=KEY)
+    assert out["shown"] is False and out["steps"] == []
+
+
+def test_a_take_opened_straight_away_still_finds_its_daw_steps(tmp_path, docs):
+    _midi(docs, "only")
+    out = run_page(tmp_path, docs, f"""
+        await page.settle();
+        return {{ screen: page.screen(), ...{LIVE_DAW} }};""", address="#/live", live=PLAYING, stored=KEY,
+        local={"plume-daw": "ableton"})
+    assert out["screen"] == "live" and out["shown"] and out["start"] == "2" and len(out["steps"]) == 4
+
+
 AGENT = """{ message: $('agent-message').textContent, asks: $('agent-asks').children.map((c) => c.textContent),
-  note: $('agent-copy-note').textContent, copied: globalThis.copied || [],
+  note: $('agent-copy-note').textContent, copied: globalThis.copied || [], open: !!$('agent-show').open,
   posts: page.calls.filter((c) => c.method === 'POST').map((c) => c.path) }"""
 
 
 def test_the_coding_agent_row_has_a_message_to_paste_and_what_to_ask_next(tmp_path, docs):
     html = _settings_html()
     agent = html[html.index('<details id="agent-more"'):]
-    agent = agent[:agent.index("</details>")]
+    agent = agent[:agent.index('id="agent-guide"')]
     assert "An agent like Claude Code can cue the band while you play." in agent
+    # One plain line and a Copy button; the long message waits behind its own toggle.
+    assert agent.index('id="agent-copy"') < agent.index('<details id="agent-show">') < agent.index('id="agent-message"')
+    assert "<summary>Show the message</summary>" in agent
     assert "Next: press Start, then ask your agent to" in agent
     out = run_page(tmp_path, docs, f"""
         Object.defineProperty(globalThis, 'navigator', {{ value: {{ clipboard: {{ writeText: async (t) => {{ (globalThis.copied = globalThis.copied || []).push(t); }} }} }}, configurable: true }});
@@ -3661,16 +3724,25 @@ def test_the_coding_agent_row_has_a_message_to_paste_and_what_to_ask_next(tmp_pa
     # What docs/agents.md tells an agent, so the person never types a line of it.
     for words in ('plume sessions --json', 'plume cue "busier" --json', "plume watch <record_dir> --every 8 --changes-only",
                   "decisions.ndjson", "form.applied_cue", "PLUME_ALLOW_AUDIO", "you_trusted",
-                  "uv tool install --python 3.12", "plume-music", "play, midi and notes", "cyborg-garden/plume-music"):
+                  "plume sessions --json", "plume-sessions", "TMPDIR"):
         assert words in message, words
     agents = (Path(__file__).resolve().parents[1] / "docs" / "agents.md").read_text()
     for words in ('plume sessions --json', 'plume cue "busier" --json', "--every 8 --changes-only",
                   "form.applied_cue", "form.dropped_cue", "you_trusted"):
         assert words in agents
+    # The install line is docs/dev/hardware-test.md's, word for word, on a line of its own, so an
+    # agent runs it as it is. docs/agents.md has none.
     hardware = (Path(__file__).resolve().parents[1] / "docs" / "dev" / "hardware-test.md").read_text()
-    assert "uv tool install --python 3.12 'plume-music[play,midi,notes]" in hardware
-    # It never asks the agent to make sound or to end the take: she does both in the app.
-    assert "Never start a take, never end one, and never set PLUME_ALLOW_AUDIO" in message
+    install = next(line for line in hardware.splitlines() if line.startswith("uv tool install --python 3.12 'plume-music"))
+    assert install in message.splitlines() and "from plume's hardware test guide" in message
+    assert "uv tool install" not in agents
+    # The rules are docs/agents.md's: nothing that makes sound unless she asks, and the tune
+    # ends only when she asks. The app's own example asks to end it, so that has to be allowed.
+    assert "Never start a take, and never set PLUME_ALLOW_AUDIO, unless I ask you to in this conversation." in message
+    assert "unless the person asks you\n  to in this conversation" in agents
+    assert "End the tune only when I ask" in message and "wrap it up" in message
+    assert any("wrap it up" in ask for ask in out["asks"])
+    assert "never end one" not in message
 
 
 def test_a_copy_the_browser_refuses_says_how_to_copy_by_hand(tmp_path, docs):
@@ -3679,7 +3751,7 @@ def test_a_copy_the_browser_refuses_says_how_to_copy_by_hand(tmp_path, docs):
         $('nav-settings').click(); await page.settle();
         $('agent-copy').click(); await page.settle();
         return {AGENT};""")
-    assert out["note"] == "Select the words above and copy them." and out["message"]
+    assert out["note"] == "Select the message below and copy it." and out["message"] and out["open"] is True
 
 
 def test_home_has_one_quiet_way_to_connectors(tmp_path, docs):

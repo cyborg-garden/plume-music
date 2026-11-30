@@ -121,12 +121,13 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #connectors h2 { font-size: 15px; font-weight: 500; margin: 0 0 4px; }
 .connector { border-top: 1px solid var(--hairline); color: var(--secondary); font-size: 14px; }
 .connector:last-child { border-bottom: 1px solid var(--hairline); }
-.connector summary { cursor: pointer; padding: 10px 0; display: flex; align-items: baseline; gap: 10px; list-style: none; }
-.connector summary::-webkit-details-marker { display: none; }
-.connector summary::before { content: "+"; font: 400 14px var(--mono); width: 1ch; color: var(--secondary); }
-.connector[open] summary::before { content: "\2212"; }
+/* A block summary, not a flex one: older WebKit, as in the app's own window, lays flex summaries out oddly. */
+.connector > summary { cursor: pointer; padding: 10px 0; display: block; list-style: none; }
+.connector > summary::-webkit-details-marker { display: none; }
+.connector > summary::before { content: "+"; display: inline-block; font: 400 14px var(--mono); width: 1ch; margin-right: 10px; color: var(--secondary); }
+.connector[open] > summary::before { content: "\2212"; }
 .conn-name { color: var(--text); font-size: 16px; }
-.conn-state { margin-left: auto; font-size: 13px; }
+.conn-state { float: right; font-size: 13px; line-height: 24px; }
 .conn-body { display: flex; flex-direction: column; gap: 8px; padding: 0 0 16px calc(1ch + 10px); }
 .conn-body p { margin: 0; }
 .conn-body > p:first-child { color: var(--text); }
@@ -137,9 +138,14 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #daw-steps li { margin: 0 0 6px; padding-left: 2px; }
 #daw-steps li::marker { color: var(--secondary); font: 400 13px var(--mono); }
 #daw-untried { font-style: italic; }
+#daw-lead { color: var(--secondary); }
+#agent-show summary { cursor: pointer; padding: 2px 0; }
+#live-daw-title { margin: 0; color: var(--text); }
+#live-daw-steps { margin: 4px 0 0; padding-left: 1.4em; color: var(--text); line-height: 1.5; }
+#live-daw-steps li { margin: 0 0 6px; }
 #midi-more label { display: flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--text); cursor: pointer; }
 #midi-row { margin-top: 6px; border-top: 1px solid var(--hairline); padding-top: 12px !important; }
-#agent-message { font: 400 12px/1.55 var(--mono); color: var(--text); margin: 2px 0 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow-y: auto; }
+#agent-message { font: 400 12px/1.55 var(--mono); color: var(--text); margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow-y: auto; }
 #agent-copy-row { display: flex; align-items: center; gap: 12px; }
 #agent-copy { padding: 6px 16px; font-size: 14px; }
 #agent-next { color: var(--text); margin-top: 6px; }

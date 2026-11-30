@@ -102,6 +102,7 @@
               <button id="daw-other" type="button" aria-pressed="false">Another DAW</button>
             </span>
             <div id="daw-guide" hidden>
+              <p id="daw-lead" class="note"></p>
               <ol id="daw-steps"></ol>
               <p id="daw-channels" class="note"></p>
               <p id="daw-untried" class="note"></p>
@@ -111,15 +112,15 @@
             <p id="midi-only-words" class="note" hidden></p>
             <p id="midi-words" class="note"></p>
             <p id="midi-note" class="note warn" role="status" hidden></p>
-            <p id="daw-band-mid" class="note"></p>
+            <p id="daw-band-mid" class="note" hidden></p>
           </div>
         </details>
         <details id="agent-more" class="connector">
           <summary><span class="conn-name">Coding agent</span></summary>
           <div class="conn-body">
-            <p>An agent like Claude Code can cue the band while you play. Paste this into it once:</p>
-            <pre id="agent-message"></pre>
-            <p id="agent-copy-row"><button id="agent-copy" class="quiet" type="button">Copy</button> <span id="agent-copy-note" class="note" role="status"></span></p>
+            <p>An agent like Claude Code can cue the band while you play. Copy this message and paste it into your agent once.</p>
+            <p id="agent-copy-row"><button id="agent-copy" class="quiet" type="button">Copy the message</button> <span id="agent-copy-note" class="note" role="status"></span></p>
+            <details id="agent-show"><summary>Show the message</summary><pre id="agent-message"></pre></details>
             <p id="agent-next">Next: press Start, then ask your agent to</p>
             <ul id="agent-asks"></ul>
             <button id="agent-guide" class="textlink" type="button">More in the Guide</button>
@@ -163,6 +164,7 @@
       <details id="live-details" hidden>
         <summary>Details</summary>
         <div id="details-body">
+          <div id="live-daw" hidden><p id="live-daw-title"></p><ol id="live-daw-steps"></ol></div>
           <dl id="live-facts" hidden>
             <div><dt>Bar</dt><dd id="live-bar"></dd></div>
             <div><dt>Tempo</dt><dd id="live-tempo"></dd></div>

@@ -450,8 +450,30 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
     for daw in daws:
         assert 3 <= len(daw["steps"]) <= 5
         assert daw["untried"].startswith("Not yet tried") and daw["untried"].count(".") == 1
-        # The first step is always the switch, since the port is there only while a take runs.
-        assert daw["steps"][0].startswith("Turn on Band plays through a DAW")
+        assert daw["lead"] and daw["lead"].count(".") <= 2
+        # Start opens the take's screen and Settings gives way to it, so every step after the one
+        # that presses Start must be on the take's screen too. Nothing may be left behind.
+        start = next(i for i, step in enumerate(daw["steps"]) if "press Start" in step)
+        during = connectors_js(tmp_path, f"connectors.dawDuring({json.dumps(daw['id'])})")
+        assert during["steps"][:len(daw["steps"]) - start - 1] == daw["steps"][start + 1:]
+        assert any("turn on band plays through a daw" in step.lower() for step in daw["steps"][:start + 1])
+    ableton, logic, other = daws
+    # Live and other DAWs only see the plume input while a take runs: switch and Start come first.
+    for daw in (ableton, other):
+        assert daw["steps"][0] == "Turn on Band plays through a DAW, below. Then press Start."
+        assert "Steps 2 to 5 stay on the take's screen, under Details." in daw["lead"]
+        assert connectors_js(tmp_path, f"connectors.dawDuring('{daw['id']}')") == {
+            "title": daw["during"]["title"], "start": 2, "steps": daw["steps"][1:]}
+    # Logic follows docs/daw/logic.md: the project is built and saved once, then each take is
+    # open the template, press record in Logic, and only then Start.
+    assert "Save as Template" in logic["steps"][3] and "turn on Band plays through a DAW" in logic["steps"][3]
+    last = logic["steps"][-1]
+    assert last.index("open the template") < last.index("press record in Logic") < last.index("press Start")
+    assert not any("press Start" in step for step in logic["steps"][:-1])
+    assert "Leave MIDI In Port on All" in logic["steps"][1]
+    assert connectors_js(tmp_path, "connectors.dawDuring('logic')")["steps"] == [
+        "When you finish, press Stop here, then press stop in Logic."]
+    assert connectors_js(tmp_path, "connectors.dawDuring('cubase')") is None
     assert connectors_js(tmp_path, "connectors.dawOf('nope')") is None
     assert connectors_js(tmp_path, "connectors.dawOf('logic').name") == "Logic Pro"
 

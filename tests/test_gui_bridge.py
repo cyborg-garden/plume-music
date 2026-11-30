@@ -717,9 +717,21 @@ def test_there_are_static_files_to_check():
     assert {"index.html", "app.js", "stone.js", "theme.js", "plume.css"} <= {p.name for p in TEXT_FILES}
 
 
+#: The one address a static file may name: the install line the Coding agent connector gives
+#: to paste, from docs/dev/hardware-test.md. It is words to copy, never fetched (the CSP has no
+#: remote source), and it may appear nowhere else.
+AGENT_INSTALL_URL = "git+https://github.com/cyborg-garden/plume-music'"
+
+
 def test_static_files_name_no_remote_url():
     for path in TEXT_FILES:
-        found = re.findall(r"""(?:https?:)?//[a-zA-Z0-9-]+\.[a-zA-Z]""", path.read_text())
+        text = path.read_text()
+        if path.name == "connectors.js":
+            assert text.count(AGENT_INSTALL_URL) == 1
+            line = text[text.rindex("\n", 0, text.index(AGENT_INSTALL_URL)):text.index(AGENT_INSTALL_URL)]
+            assert "uv tool install --python 3.12 'plume-music[play,midi,notes] @ " in line
+            text = text.replace(AGENT_INSTALL_URL, "")
+        found = re.findall(r"""(?:https?:)?//[a-zA-Z0-9-]+\.[a-zA-Z]""", text)
         assert not found, f"{path.name}: {found}"
         assert "@import" not in path.read_text()
 

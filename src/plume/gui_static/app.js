@@ -9,7 +9,7 @@ import { audioTime, axisSpans, axisTime, axisX, hitBoxes, lineSpans, nextIndex, 
 import { closedWords, lostWords, pinnedRoute, quitStep, reopenWords, routeOf } from '/static/session.js';
 import { pageTitle, parseGuide, renderGuide } from '/static/guide.js';
 import { isWorking, placeWords, videoView } from '/static/video.js';
-import { AGENT_ASKS, AGENT_MESSAGE, BAND_MID_LINE, CHANNELS_LINE, MUTE_LINE, dawGear, dawOf, dawState } from '/static/connectors.js';
+import { AGENT_ASKS, AGENT_MESSAGE, BAND_MID_LINE, CHANNELS_LINE, MUTE_LINE, dawDuring, dawGear, dawOf, dawState } from '/static/connectors.js';
 import { BAND_IN_INPUT_LINE, BAND_IN_MIC_LINE, DIRECT_LINE, FADING_LINE, NO_ENDING, ROOM_END_LINE, PHONES_OUTPUT_LINE, ROOM_OUTPUT_LINE, SEND_LINE, WIRELESS_LINE, askingLine, bandInInput, bandInMic, countWords, delayLine, endLine, endedNote, isFading, isRunning, keyLine, landing, meterShare, movedOutput, routeLine, sendDelayLine, settledLine, setupTrouble, setupView, signView, stageWords, styleName, watchEnding, youView } from '/static/live.js';
 
 const $ = function (id) { return document.getElementById(id); };
@@ -1149,6 +1149,8 @@ function drawMidi() {
   $('midi-only-row').hidden = !on;
   $('midi-only').checked = on && doc.choice === 'only';
   $('midi-only-words').hidden = !on;
+  /* band.mid comes only from a take whose band went out as MIDI. */
+  $('daw-band-mid').hidden = !on;
   $('midi-words').textContent = doc.problem || MIDI_LINE;
   /* Once she has said which DAW, its steps say this already, more exactly. */
   $('midi-words').hidden = !doc.problem && !!dawChosen();
@@ -1166,7 +1168,18 @@ function drawDaw() {
   steps.textContent = '';
   if (!daw) return;
   daw.steps.forEach(function (words) { const li = document.createElement('li'); li.textContent = words; steps.appendChild(li); });
+  $('daw-lead').textContent = daw.lead;
   $('daw-untried').textContent = daw.untried;
+}
+/* Settings gives way to a running take, so the DAW steps a take needs are on its screen too. */
+function drawLiveDaw() {
+  const during = midiOn() ? dawDuring(dawChosen()) : null, list = $('live-daw-steps');
+  $('live-daw').hidden = !during;
+  list.textContent = '';
+  if (!during) return;
+  $('live-daw-title').textContent = during.title;
+  list.setAttribute('start', String(during.start));
+  during.steps.forEach(function (words) { const li = document.createElement('li'); li.textContent = words; list.appendChild(li); });
 }
 function pickDaw(id) {
   S.daw = id;
@@ -1179,7 +1192,8 @@ async function copyAgentMessage() {
   const note = $('agent-copy-note');
   let copied = false;
   try { await navigator.clipboard.writeText(AGENT_MESSAGE); copied = true; } catch (e) { /* said below */ }
-  note.textContent = copied ? 'Copied. Paste it into your agent.' : 'Select the words above and copy them.';
+  if (!copied) $('agent-show').open = true;
+  note.textContent = copied ? 'Copied. Paste it into your agent.' : 'Select the message below and copy it.';
 }
 function drawConnectorWords() {
   $('daw-channels').textContent = CHANNELS_LINE;
@@ -1286,9 +1300,13 @@ function openSettings(section) {
   drawSettings();
   drawSettingsNote();
   /* Connectors is a part of Settings with an address of its own, so home can point at it. */
-  if (section === 'connectors') $('connectors').scrollIntoView({ block: 'start' });
-  /* A device plugged in since the page opened shows up here. */
-  loadHome();
+  const toConnectors = section === 'connectors', unsettled = !S.home;
+  if (toConnectors) $('connectors').scrollIntoView({ block: 'start' });
+  /* A device plugged in since the page opened shows up here. Before the first answer the DAW
+     row is hidden, so the section moves once it comes: it is scrolled to again then. */
+  loadHome().then(function () {
+    if (toConnectors && unsettled && S.home && S.screen === 'settings' && location.hash === '#/settings/connectors') $('connectors').scrollIntoView({ block: 'start' });
+  });
 }
 /* ---------------------------------------------------------------------- the guide */
 
@@ -1584,6 +1602,8 @@ function openLive() {
   S.following = true;
   arriveAt('live');
   drawLive();
+  /* Opened straight onto a take: the DAW steps need to know where the band goes. */
+  if (!S.home) loadHome().then(function () { if (S.screen === 'live' && isRunning(S.live)) drawLive(); });
 }
 function land(doc) {
   const to = landing(doc);
@@ -1604,6 +1624,7 @@ function drawLive() {
   const doc = S.live, row = doc.row || null, you = youView(row, doc);
   const stopping = doc.state === 'stopping' || S.stopSent;
   $('live-say').textContent = liveWords(doc, row);
+  drawLiveDaw();
   $('live-stop').disabled = stopping;
   $('live-stop').textContent = stopping ? 'Stopping' : 'Stop';
   const inInput = bandInInput(row);
@@ -1647,7 +1668,7 @@ function drawLive() {
   $('live-how').hidden = !row || row.input !== 'room';
   $('live-how').textContent = ROOM_END_LINE;
   /* Empty Details are not offered. */
-  $('live-details').hidden = !row && $('live-delay').hidden && $('live-direct').hidden;
+  $('live-details').hidden = !row && $('live-delay').hidden && $('live-direct').hidden && $('live-daw').hidden;
 }
 /* A click sends one request. The bridge signals a take once however often it is asked, and
    a second interrupt would cut the band's ending short. */

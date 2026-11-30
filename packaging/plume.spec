@@ -32,6 +32,8 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 HERE = Path(SPECPATH)
+# The app icon: a carved stone in one pale line, with the amber "now" dot.
+ICON_DIR = HERE / "icon"
 SRC = HERE.parent / "src"
 PKG = SRC / "plume"
 sys.path.insert(0, str(HERE))
@@ -104,6 +106,7 @@ if sys.platform == "win32":
             name=name.removesuffix(".exe"),
             console=console,
             upx=False,
+            icon=str(ICON_DIR / "plume.ico"),
         ))
 else:
     programs.append(EXE(
@@ -123,6 +126,7 @@ if sys.platform == "darwin":
         coll,
         name="Plume.app",
         bundle_identifier="garden.cyborg.plume",
+        icon=str(ICON_DIR / "plume.icns"),
         version=VERSION,
         info_plist={
             "CFBundleName": "Plume",

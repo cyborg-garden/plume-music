@@ -3,13 +3,30 @@
 #
 #   python -m PyInstaller packaging/plume.spec --noconfirm
 #
-# The result is dist/Plume: a folder with the `plume` program in it (plume.exe on
-# Windows).  Run with arguments it is the CLI; with none it opens the page.
+# The result is dist/Plume: a folder with the `plume` program in it.  Run with
+# arguments it is the CLI; with none it opens the app (`plume app`).
 # `plume --selfcheck` runs the in-bundle check (packaging/plume_selfcheck.py).
+#
+# Windows: the folder holds two programs from one build.  Plume.exe has no console
+# and is the one to double-click; plume-cli.exe is the console program (see
+# packaging/plume_entry.py for why they differ).
+#
+# macOS: also dist/Plume.app, the same build as an app bundle.  Sign it afterwards
+# with packaging/macsign.py: the hardened runtime is not on until then.
+#
+# Every build carries a notices folder (packaging/notices.py): inside the bundle,
+# where the self-check finds it, and at the top of dist/Plume.  PLUME_SOURCE_URL
+# names the source in it.
+#
+# imageio-ffmpeg is left out: every ffmpeg it carries is a GPL build, and one is
+# marked unredistributable (docs/design/packaging.md, Extras).
 import ctypes.util
 import importlib.util
+import os
+import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -17,13 +34,19 @@ from PyInstaller.utils.hooks import collect_submodules
 HERE = Path(SPECPATH)
 SRC = HERE.parent / "src"
 PKG = SRC / "plume"
+sys.path.insert(0, str(HERE))
+import notices  # noqa: E402
+import plume_entry  # noqa: E402
+
+with open(HERE.parent / "pyproject.toml", "rb") as f:
+    VERSION = tomllib.load(f)["project"]["version"]
 
 # plume imports its own modules by name (cli._import, plume.__getattr__), which the
 # analysis cannot follow.  Take every one.
 plume_modules = sorted(collect_submodules("plume"))
 # mido loads its backend by name.
 third_party = ["numpy", "scipy", "soundfile", "sounddevice", "mido", "mido.backends.rtmidi",
-               "rtmidi", "onnxruntime", "imageio_ffmpeg"]
+               "rtmidi", "onnxruntime"]
 missing = [m for m in third_party if importlib.util.find_spec(m.split(".")[0]) is None]
 if missing:
     raise SystemExit(f"not installed, so the build would leave them out: {missing}")
@@ -33,7 +56,12 @@ listing = Path(workpath) / "selfcheck_modules.txt"
 listing.parent.mkdir(parents=True, exist_ok=True)
 listing.write_text("\n".join([*plume_modules, *third_party]) + "\n", encoding="utf-8")
 
-datas = [(str(listing), "selfcheck")]
+NOTICES = Path(workpath) / "notices"
+if NOTICES.exists():
+    shutil.rmtree(NOTICES)
+notices.write(NOTICES, source_url=os.environ.get("PLUME_SOURCE_URL") or None, ffmpeg=False)
+
+datas = [(str(listing), "selfcheck"), (str(NOTICES), "notices")]
 for folder in ("styles", "samples", "gui_static", "guide", "listen/models"):
     datas.append((str(PKG / folder), f"plume/{folder}"))
 
@@ -58,19 +86,52 @@ a = Analysis(
     pathex=[str(SRC), str(HERE)],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[*plume_modules, *third_party, "plume_selfcheck"],
+    hiddenimports=[*plume_modules, *third_party, "plume_selfcheck", "plume_entry", "notices"],
     runtime_hooks=[str(HERE / "rth_portaudio.py")],
-    # pytest: plume refuses to start a real child when pytest is loaded.  The rest is
-    # weight nothing here uses.
-    excludes=["pytest", "_pytest", "tkinter", "setuptools", "pip", "wheel"],
+    # pytest: plume refuses to start a real child when pytest is loaded.  imageio_ffmpeg:
+    # its ffmpeg must not ship (above).  The rest is weight nothing here uses.
+    excludes=["pytest", "_pytest", "imageio_ffmpeg", "tkinter", "setuptools", "pip", "wheel"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(
-    pyz, a.scripts, [],
-    exclude_binaries=True,
-    name="plume",
-    console=True,
-    upx=False,
-)
-coll = COLLECT(exe, a.binaries, a.datas, name="Plume", upx=False)
+programs = []
+if sys.platform == "win32":
+    # Two programs, one build.  The names come from plume_entry, which tells them apart.
+    for name, console in ((plume_entry.CONSOLE_EXE, True), (plume_entry.WINDOWED_EXE, False)):
+        programs.append(EXE(
+            pyz, a.scripts, [],
+            exclude_binaries=True,
+            name=name.removesuffix(".exe"),
+            console=console,
+            upx=False,
+        ))
+else:
+    programs.append(EXE(
+        pyz, a.scripts, [],
+        exclude_binaries=True,
+        name="plume",
+        console=True,
+        upx=False,
+    ))
+coll = COLLECT(*programs, a.binaries, a.datas, name="Plume", upx=False)
+
+# The notices at the top of the folder too, where a person who unpacks it sees them.
+shutil.copytree(NOTICES, Path(DISTPATH) / "Plume" / "notices", dirs_exist_ok=False)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="Plume.app",
+        bundle_identifier="garden.cyborg.plume",
+        version=VERSION,
+        info_plist={
+            "CFBundleName": "Plume",
+            "CFBundleDisplayName": "Plume",
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
+            "NSMicrophoneUsageDescription":
+                "Plume listens to your playing so the band can follow you.",
+            "NSHighResolutionCapable": True,
+            "LSApplicationCategoryType": "public.app-category.music",
+        },
+    )

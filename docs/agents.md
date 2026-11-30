@@ -24,6 +24,8 @@ You can steer a plume take that a person has started. Rules:
   take it out. Common synonyms work too, and "too X" does the opposite of X.
   The "parsed" field of the --json reply says how plume read your words.
   A cue lands at the next phrase unless you add --at.
+- Say who you are: add `--source agent --from <a short name>` to every cue. The
+  take's story then says "<name> asked for busier".
 - The reply means the take queued the cue, not that the music changed. To see what
   happened, read <record_dir>/decisions.ndjson: a row with form.applied_cue
   set is where a cue landed, form.dropped_cue is one that ran out of time.
@@ -79,6 +81,29 @@ When a cue lands:
 
 `--json` prints exactly one JSON document, with how plume read the words under
 `parsed`.
+
+## Naming the sender
+
+```bash
+plume cue "busier" --source agent --from helper
+```
+
+`--source` says which door the cue came through: `cli` (the default), `agent`,
+`gui` or `voice`. `--from NAME` is the name the take's story shows, so the line
+reads "helper asked for busier." in place of "Another terminal asked for busier.".
+With `--source agent` and no name, the story says "An agent".
+
+The name is a claim. Any program on the machine can send any name, so it is
+useful for following a take and proves nothing about who sent a cue. plume keeps
+it to 24 printable characters, and turns down a name that reads as one of its own
+words for a sender, such as "You" or "plume", in any case, spacing, punctuation or
+common look-alike letters from other scripts. A cue with a turned-down name still goes in, with no name.
+
+A take from an older plume still takes a cue sent with `--from` or
+`--source agent`. It shows no name, and calls the sender "Someone" when the door
+is `agent`. An older `plume cue` with no `--from` still cues a take from this one.
+
+`plume lead --from-bar` is a different flag and has nothing to do with senders.
 
 ## Finding the running take
 
@@ -242,8 +267,6 @@ an agent runs the tests, which use the fake audio device in `tests/conftest.py`.
 
 ## Not yet available
 
-- `plume cue --from NAME`, to say which agent sent a cue: planned, not built.
-  `plume lead --from-bar` is a different flag and has nothing to do with senders.
 - An `events` request on the cue socket, for the story of a take that is not
   recording: planned, not built.
 - `plume watch` printing story events, and a bare `plume watch` that finds the
@@ -261,7 +284,7 @@ are cut to the parts an agent needs. Regenerate it with
 
 ```text
 usage: plume cue [-h] [--session SESSION] [--json] [--at AT] [--ttl-bars N]
-                 [--socket PATH] [--source {cli,gui,voice}]
+                 [--socket PATH] [--source {cli,gui,voice,agent}] [--from NAME]
                  text
 
 positional arguments:
@@ -276,8 +299,11 @@ options:
   --ttl-bars N          drop the cue if it has not applied within N bars (default: 16)
   --socket PATH         cue socket path (default: $PLUME_SOCKET or <tmpdir>/plume-
                         live.sock)
-  --source {cli,gui,voice}
-                        who is asking, for the take's cues.ndjson (default: cli)
+  --source {cli,gui,voice,agent}
+                        which door the cue comes through, for the take's cues.ndjson
+                        (default: cli; a coding agent uses agent)
+  --from NAME           the name to show as the sender, e.g. --from helper. A claim,
+                        not proof: any program can send any name
 
 Send one cue to a running 'plume lead' / 'plume jam --role lead' session over
 a local socket ($PLUME_SOCKET, else <tmpdir>/plume-live.sock; --socket

@@ -598,6 +598,8 @@ FLAGS = {
     "direct-midi": ["--direct", "--midi", "auto"],
     "direct-midi-clock": ["--direct", "--midi", "auto", "--midi-clock"],
 }
+# The verbs that open audio or MIDI.  'plume ableton start' opens neither and takes
+# the same consent: TestConsent checks it on its own.
 VERBS = {"jam": ["jam"], "lead": ["lead", "lofi at 90 bpm"],
          "lead-tap": ["lead", "lofi at 90 bpm", "--tap-start"],
          "voice": ["voice", "lofi"]}
@@ -684,6 +686,18 @@ class TestConsent:
             assert cli.main([*QUIET_VERBS[verb], "--takes", str(tmp_path)]) == 0
         assert "refusing" not in capsys.readouterr().err
         assert not nothing_started and not sd.streams and not mido.ports
+
+    def test_ableton_start_moves_a_transport_so_it_asks_too(self, monkeypatch, capsys):
+        """'plume ableton start' opens no audio or MIDI, so it is not in VERBS, but it
+        starts Live's transport and takes the same consent.  The fake-Live guard is on,
+        so a broken gate is refused before a byte leaves (tests/ableton_fake.py)."""
+        from ableton_fake import guard
+        seen = guard(monkeypatch)
+        monkeypatch.delenv(realtime.AUDIO_CONSENT_ENV, raising=False)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+        assert cli.main(["ableton", "start"]) != 0
+        assert "refusing to start Live's transport" in capsys.readouterr().err
+        assert seen == {"sent": 0, "refused": 0}
 
     def test_listing_ports_needs_no_consent_and_opens_nothing(self, monkeypatch, capsys):
         monkeypatch.delenv(realtime.AUDIO_CONSENT_ENV, raising=False)

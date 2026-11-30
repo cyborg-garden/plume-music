@@ -39,6 +39,7 @@ from .realtime import (DEFAULT_MAX_MINUTES, END_FORM, END_INTERRUPT, END_MAX_MIN
                        END_SILENCE, END_SONG, END_STOPPED, END_TERMINATED, END_WEDGED,
                        REC_CUES, REC_DECISIONS, REC_ENDING, REC_HUMAN, REC_KEEP,
                        REC_MACHINE, REC_MANIFEST, REC_STREAM)
+from .sender import clean_sender
 from .theory import _QUALITIES
 
 #: Rows bigger than this are not a take this page can usefully draw.
@@ -460,7 +461,7 @@ def _clean_cue_log(cue_log) -> list[dict] | None:
             # The words stay out: they can name anything, and no row may claim this one.
             out.append({"text": "", "bar": bar if fine else None,
                         "t_s": _number(doc.get("t_s")), "source": doc.get("source"),
-                        "at": None, "loop": loop})
+                        "sender": clean_sender(doc.get("sender")), "at": None, "loop": loop})
             if len(out) > MAX_CUE_LINES:
                 return None
             continue
@@ -469,7 +470,7 @@ def _clean_cue_log(cue_log) -> list[dict] | None:
         for text in _cue_texts(doc["text"]) or [doc["text"][:MAX_CUE_CHARS]]:
             out.append({"text": text, "bar": bar if fine else None,
                         "t_s": _number(doc.get("t_s")), "source": doc.get("source"),
-                        "at": _boundary(doc.get("at"))})
+                        "sender": clean_sender(doc.get("sender")), "at": _boundary(doc.get("at"))})
         if len(out) > MAX_CUE_LINES:
             return None
     return out
@@ -481,7 +482,7 @@ def _loop_sentence(cue: dict, at: str) -> str:
     op, ok = cue["loop"]["op"], cue["loop"]["ok"]
     if op == _SOUND_OP:
         return _sound_sentence(cue, at)
-    asked = f"{_who(cue['source'])} asked {_LOOP_ASKS.get(op, 'about a loop')} {at}."
+    asked = f"{_who(cue['source'], cue['sender'])} asked {_LOOP_ASKS.get(op, 'about a loop')} {at}."
     if not ok:
         return (f"{asked} The looper could not follow the words, so no take started."
                 if op == "unclear" else f"{asked} The looper said no, so nothing changed.")
@@ -491,7 +492,7 @@ def _loop_sentence(cue: dict, at: str) -> str:
 
 def _sound_sentence(cue: dict, at: str) -> str:
     """A cue her sound answered.  It changed at once, or plume had no such sound."""
-    who = _who(cue["source"])
+    who = _who(cue["source"], cue["sender"])
     if not cue["loop"]["ok"]:
         return f"{who} asked for a sound I do not have {at}, so nothing changed."
     label = _SOUND_LABELS.get(cue["loop"].get("sound"))
@@ -507,12 +508,21 @@ def _answer_outcome(cue: dict) -> str:
     return "sound" if cue["loop"]["op"] == _SOUND_OP else "loop"
 
 
-def _who(source) -> str:
-    # Only a person at the laptop or at the mic is "You".
+def _who(source, sender: str | None = None) -> str:
+    """The word for who sent a cue: the name it claimed, else its door's word.
+
+    ``sender`` is a name :func:`plume.sender.clean_sender` already let through.
+    A name is a claim, so it never reads as "You": that word is kept for the
+    doors only a person at the laptop or at the mic uses.
+    """
+    if sender:
+        return sender
     if source in ("gui", "voice"):
         return "You"
     if source == "cli":
         return "Another terminal"
+    if source == "agent":
+        return "An agent"
     return "Someone"
 
 
@@ -847,7 +857,7 @@ def translate(rows: list[dict], ending: dict | None = None,
             cue = claim(text, row["bar"])
             name = cue_name(text)
             shown = name or "a cue"
-            who = _who(cue["source"]) if cue else None
+            who = _who(cue["source"], cue["sender"]) if cue else None
             asked_bar = _sounding_bar(clock, cue) if cue else None
             at = _asked_at(asked_bar)
             asked = {"who": who, "bar": asked_bar, "name": name} if cue else None
@@ -909,14 +919,14 @@ def translate(rows: list[dict], ending: dict | None = None,
             shown = name or "a cue"
             after, waited = _expired_after(row, text)
             waited = waited or (cue["at"] if cue else None)
-            lead = (f"{_who(cue['source'])} asked for {shown} {_asked_at(_sounding_bar(clock, cue))}. "
+            lead = (f"{_who(cue['source'], cue['sender'])} asked for {shown} {_asked_at(_sounding_bar(clock, cue))}. "
                     if cue else "")
             add(row, "cue", _cue_label(name, ", expired"),
                 lead + "It ran out of time"
                 + (f" after {after} bars" if after is not None else "")
                 + f" before {_WAITED_FOR.get(waited, 'its moment')} came.",
                 dashed=True, cue_outcome="expired",
-                asked={"who": _who(cue["source"]) if cue else None, "bar": None, "name": name,
+                asked={"who": _who(cue["source"], cue["sender"]) if cue else None, "bar": None, "name": name,
                        "at": waited})
         prev_entry, prev_section = entry, section
 
@@ -936,16 +946,16 @@ def translate(rows: list[dict], ending: dict | None = None,
                     _answer_label(cue),
                     _loop_sentence(cue, _asked_at(bar)), dashed=not cue["loop"]["ok"],
                     cue_outcome=_answer_outcome(cue),
-                    asked={"who": _who(cue["source"]), "bar": bar, "name": None})
+                    asked={"who": _who(cue["source"], cue["sender"]), "bar": bar, "name": None})
                 continue
             row = first_at.get(bar, rows[-1])
             name = cue_name(cue["text"])
             suffix = ", not sure" if unread_cues else ", waiting" if live else ", too late"
             add(row, "cue", _cue_label(name, suffix),
-                f"{_who(cue['source'])} asked for {name or 'a cue'} {_asked_at(bar)}. "
+                f"{_who(cue['source'], cue['sender'])} asked for {name or 'a cue'} {_asked_at(bar)}. "
                 + _unused_words(cue["at"], live=live, unread=unread_cues),
                 dashed=True, cue_outcome="unused",
-                asked={"who": _who(cue["source"]), "bar": bar, "name": name})
+                asked={"who": _who(cue["source"], cue["sender"]), "bar": bar, "name": name})
 
     label = "still recording" if live else "no record"
     if isinstance(ending, dict):
@@ -968,7 +978,7 @@ def translate(rows: list[dict], ending: dict | None = None,
                            "label": _answer_label(cue),
                            "sentence": _loop_sentence(cue, _asked_at(None)), "note": "",
                            "dashed": not ok, "row": None, "cue_outcome": _answer_outcome(cue),
-                           "asked": {"who": _who(cue["source"]), "bar": None, "name": None}})
+                           "asked": {"who": _who(cue["source"], cue["sender"]), "bar": None, "name": None}})
         events.append({"bar": 0, "t_s": 0.0, "tier": "end",
                        "label": "log too big" if unread else label,
                        "sentence": _TOO_BIG if unread else _nothing_played(ending, has_human, live=live,

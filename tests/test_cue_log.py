@@ -92,6 +92,49 @@ def test_a_source_does_not_change_the_reply_or_the_queue(server):
     assert server.drain() == [{"text": "busier", "at": "next-phrase", "ttl_bars": 16}] * 2
 
 
+def test_a_named_sender_reaches_the_log_and_never_the_queue(server):
+    heard = []
+    server.on_received = lambda item, source: heard.append((item, source))
+    realtime.send_cue("busier", socket_path=server.path, source="agent", sender="  helper ")
+    assert heard == [({"text": "busier", "at": "next-phrase", "ttl_bars": 16,
+                       "sender": "helper"}, "agent")]
+    assert server.drain() == [{"text": "busier", "at": "next-phrase", "ttl_bars": 16}]
+
+
+@pytest.mark.parametrize("claimed", ["You", " you. ", "Ｙｏｕ", "Y\u043eu", "PLUME", "Another Terminal",
+                                     "\u03a5OU", "\u03a5ou", "\u03a5\u043eu", "\u028fou", "\u13a9ou",
+                                     "", "   ", 7, ["helper"], {"name": "helper"}])
+def test_a_sender_that_is_no_name_is_left_out_and_the_cue_still_goes_in(server, claimed):
+    heard = []
+    server.on_received = lambda item, source: heard.append(item)
+    assert server.handle({"text": "busier", "source": "cli", "sender": claimed})["ok"] is True
+    assert heard == [{"text": "busier", "at": "next-phrase", "ttl_bars": 16}]
+    assert len(server.drain()) == 1
+
+
+def test_a_cue_with_no_sender_from_an_older_client_is_logged_as_before(server):
+    heard = []
+    server.on_received = lambda item, source: heard.append((item, source))
+    assert server.handle({"text": "busier", "at": "next-bar", "ttl_bars": 4, "source": "cli"})["ok"]
+    assert heard == [({"text": "busier", "at": "next-bar", "ttl_bars": 4}, "cli")]
+
+
+def test_a_named_cue_still_reaches_an_older_take(server, monkeypatch):
+    """An older take knows neither ``sender`` nor the ``agent`` door.  It takes the
+    cue and drops both, the way it drops any field it does not know."""
+    def older_tell_log(item, req):
+        source = req.get("source")
+        if not isinstance(source, str) or source not in ("gui", "cli", "voice"):
+            source = "unknown"
+        server.on_received(item, source)
+    monkeypatch.setattr(server, "_tell_log", older_tell_log)
+    heard = []
+    server.on_received = lambda item, source: heard.append((item, source))
+    reply = realtime.send_cue("busier", socket_path=server.path, source="agent", sender="helper")
+    assert reply["ok"] is True and reply["queued"] == 1
+    assert heard == [({"text": "busier", "at": "next-phrase", "ttl_bars": 16}, "unknown")]
+
+
 def test_a_refused_cue_is_not_logged(server):
     heard = []
     server.on_received = lambda item, source: heard.append(item)
@@ -169,6 +212,17 @@ def test_plume_cue_says_it_came_from_the_command_line(server, capsys):
     assert cli.main(["cue", "sparser", "--socket", server.path,
                      "--source", "voice"]) == 0
     assert heard == ["cli", "voice"]
+
+
+def test_plume_cue_from_names_the_sender(server):
+    from plume import cli
+    heard = []
+    server.on_received = lambda item, source: heard.append((item.get("sender"), source))
+    assert cli.main(["cue", "busier", "--socket", server.path,
+                     "--source", "agent", "--from", "helper"]) == 0
+    assert cli.main(["cue", "sparser", "--socket", server.path, "--from", "You"]) == 0
+    assert cli.main(["cue", "darker", "--socket", server.path]) == 0
+    assert heard == [("helper", "agent"), (None, "cli"), (None, "cli")]
 
 
 def test_the_voice_loop_marks_its_cues_as_voice():
@@ -264,7 +318,8 @@ def test_loop_and_band_cues_share_one_log_on_a_real_take(tmp_path, monkeypatch, 
 
     def cues():
         if wait_until(status, timeout=30.0):
-            codes["early"] = cli.main(["cue", "list loops", "--socket", sock])
+            codes["early"] = cli.main(["cue", "list loops", "--socket", sock,
+                                       "--source", "agent", "--from", "helper"])
         if wait_until(lambda: (status() or {}).get("bar") is not None, timeout=30.0):
             codes["refused"] = cli.main(["cue", "cancel the loop", "--socket", sock,
                                          "--source", "gui"])
@@ -282,13 +337,14 @@ def test_loop_and_band_cues_share_one_log_on_a_real_take(tmp_path, monkeypatch, 
     assert codes["early"] == 0 and codes["band"] == 0 and codes["refused"] != 0
     logged = _lines(rec_dir / realtime.REC_CUES)
     assert [(c["text"], c["source"], c.get("loop")) for c in logged] == [
-        ("list loops", "cli", {"op": "list", "ok": True}),
+        ("list loops", "agent", {"op": "list", "ok": True}),
         ("cancel the loop", "gui", {"op": "cancel", "ok": False}),
         ("busier", "voice", None)]
     assert logged[0]["bar"] is None and isinstance(logged[1]["bar"], int)
 
     said = [e["sentence"] for e in record.read_take(rec_dir)["events"]]
-    assert any("Another terminal asked for the list of loops before the first bar" in s for s in said)
+    assert [c.get("sender") for c in logged] == ["helper", None, None]
+    assert any("helper asked for the list of loops before the first bar" in s for s in said)
     assert any("You asked to cancel a loop take" in s and "said no" in s for s in said)
     # A counted take says it was counted.
     rows = _lines(rec_dir / realtime.REC_DECISIONS)

@@ -292,8 +292,18 @@ A sender names itself. Nothing checks the name.
 - Trimmed. Runs of space become one space.
 - Printable characters only.
 - At most 24 characters.
-- A name that is one of plume's own words ("You", "I", "Someone",
-  "Another terminal", "plume", "a cue") counts as no name, in any letter case.
+- A name that reads as one of plume's own words ("You", "I", "Someone",
+  "Another terminal", "An agent", "plume", "a cue") counts as no name. The check
+  folds the name first: NFKC, accents dropped, letter case folded, common
+  look-alike letters (Cyrillic, Greek, Latin small capitals, Cherokee, Lisu)
+  mapped to Latin ones, and everything but letters and digits dropped. A letter
+  with two readings, such as the Greek upsilon ("Y" as a capital, "u" once case
+  is folded), matches either. "Y.O.U", "Ｙｏｕ", "ΥOU" with a Greek "Υ" and a
+  "You" spelled with a Cyrillic "о" all count as no name. The map is kept by
+  hand, so a rare look-alike can still get through; the name stays a claim. The
+  name shown keeps its own letters.
+- The socket cleans the name before the cue log holds it, and every reader
+  cleans it again. `src/plume/sender.py` holds the one rule.
 
 The page renders the name with `textContent`, never as markup.
 
@@ -306,13 +316,14 @@ Names:
 - `--from NAME` on the command line.
 - `sender` in code and in JSON. `from` is a Python keyword.
 - `source` stays what it is: which door the cue came through (`gui`, `cli`,
-  `voice`, and `agent` once named senders are built).
+  `voice` or `agent`). `plume cue --source agent` is the door for a program
+  working for someone.
 - A cue with a `sender` reads as the claimed name, whichever door it came
   through. A cue with no `sender` reads as the door's word: "You", "Another
-  terminal" or "Someone".
+  terminal", "An agent" or "Someone".
 
-The take page's longer sentence (`detail`) uses `record.py`'s own word for the
-sender. It names the source until the named-sender change teaches it the name.
+The take page's longer sentence (`detail`) comes from `record.py`, and it names
+the sender the same way.
 
 ## Protocol compatibility
 

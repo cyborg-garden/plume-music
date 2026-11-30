@@ -3696,6 +3696,30 @@ def _build_parser() -> argparse.ArgumentParser:
                         "— 'plume stop' says so when it is.")
     p.set_defaults(func=cmd_stop)
 
+    p = sub.add_parser(
+        "ableton", parents=[common],
+        help="Ableton Live as the band, through AbletonOSC: 'check' says what the set "
+             "is missing (only reads), 'start' records the take after everything "
+             "already in the set, 'stop' ends the recording",
+    )
+    p.add_argument("action", choices=("check", "start", "stop"))
+    p.add_argument("--track", action="append", default=None, metavar="PART=NAME",
+                   help="the Live track a part records into, e.g. bass='My Bass' "
+                        "(default: Plume Drums, Plume Bass, Plume Keys, Plume Lead, "
+                        "Plume Arp, Plume Shimmer, Plume Sub, Plume Other)")
+    p.add_argument("--port", default=None, metavar="NAME",
+                   help="the MIDI input as Live names it (default: plume, the port "
+                        "--midi-out virtual makes)")
+    p.add_argument("--wait", type=float, default=30.0, metavar="SECONDS",
+                   help="start: how long to wait for the MIDI port to show up in "
+                        "Live (default: 30)")
+    p.add_argument("--osc-port", dest="osc_port", type=int, default=11000, metavar="N",
+                   help="the UDP port AbletonOSC listens on (default: 11000)")
+    p.add_argument("--reply-port", dest="reply_port", type=int, default=11001,
+                   metavar="N", help="the UDP port AbletonOSC answers on "
+                                     "(default: 11001)")
+    p.set_defaults(func=lambda args: _import("plume.daw.ableton").cmd(args))
+
     return parser
 
 

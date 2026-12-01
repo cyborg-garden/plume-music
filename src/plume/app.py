@@ -367,6 +367,33 @@ def launcher_pid() -> int | None:
     return parentwatch.watched_parent(mark)
 
 
+class _QuitOnceAimed:
+    """The launcher watch's call: quits whatever it is aimed at, now or once it is aimed.
+
+    The watch starts before the app does, so a launcher that ends during startup is seen.
+    A launcher gone before there is anything to quit quits it the moment it is aimed.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._target = None
+        self.fired = False
+
+    def __call__(self) -> None:
+        with self._lock:
+            self.fired = True
+            target = self._target
+        if target is not None:
+            target()
+
+    def aim(self, target) -> None:
+        with self._lock:
+            self._target = target
+            fired = self.fired
+        if fired:
+            target()
+
+
 def _watch_launcher(pid: int | None, quit_, watcher=None):
     """A running watch that calls ``quit_`` once ``pid`` is gone, or None for no launcher."""
     if pid is None:
@@ -375,11 +402,12 @@ def _watch_launcher(pid: int | None, quit_, watcher=None):
     return watcher(pid, quit_).start()
 
 
-def _show_line(line: str) -> None:
+def _show_line(line: str, *, wait: bool = False) -> None:
     """A line for someone with no console: a message box on Windows, else the app's log.
 
     The box runs on a thread of its own, so the app keeps serving while it is open.  Its
-    text can be copied with Ctrl+C.
+    text can be copied with Ctrl+C.  ``wait`` holds the caller until the box is closed,
+    for a process about to exit: its exit would take a box still open with it.
     """
     try:
         import ctypes  # noqa: PLC0415
@@ -395,7 +423,10 @@ def _show_line(line: str) -> None:
         except Exception:  # noqa: BLE001
             _log_line(line)
 
-    threading.Thread(target=show, name="plume-app-link", daemon=True).start()
+    thread = threading.Thread(target=show, name="plume-app-link", daemon=True)
+    thread.start()
+    if wait:
+        thread.join()
 
 
 def app_log_path() -> Path:
@@ -513,6 +544,11 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
     """
     launcher = launcher_pid() if launcher is None else launcher
     hidden = launcher is not None
+    # Watched from here, before anything starts: a launcher gone during startup is seen,
+    # and on Windows its handle is taken while the pid can still name only it.
+    on_gone = _QuitOnceAimed()
+    watch = _watch_launcher(launcher, on_gone, watcher)
+    shown = write is None and hidden
     if write is None:
         write = _show_line if hidden else (lambda line: print(line, flush=True))
     opener_ = gui.open_in_browser if opener is None else opener
@@ -520,6 +556,8 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
     path = app_state_path()
     url = claim_or_find(path)
     if url is not None:
+        if watch is not None:
+            watch.stop()
         try:
             opened = bool(opener_(url))
         except Exception:  # noqa: BLE001
@@ -527,7 +565,11 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
         if opened:
             return {"already_open": True, "opened": True}
         if hidden:
-            write(f"Plume is already open. Open this link in your browser: {url}")
+            line = f"Plume is already open. Open this link in your browser: {url}"
+            if shown:
+                _show_line(line, wait=True)      # this process ends next: keep the box up
+            else:
+                write(line)
         return {"already_open": True, "opened": False, "link": url}
     if window is None:
         try:
@@ -535,7 +577,6 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
         except Exception:  # noqa: BLE001 - no window is an answer: the browser
             window = None
     app = None
-    watch = None
     previous = {}
     try:
         if window:
@@ -549,12 +590,12 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
 
             # Set here, on the main thread; the window wakes it so they run.
             previous = _catch_quit_signals(shell.quit)
-            watch = _watch_launcher(launcher, shell.quit, watcher)
+            on_gone.aim(shell.quit)
             shell.run(start_app)
         else:
             app = App(takes=takes, opener=opener_, **server_options).start()
             _say_port(path, app.server.port)
-            watch = _watch_launcher(launcher, app.quit, watcher)
+            on_gone.aim(app.quit)
             link = app.open_page()
             if link is not None:
                 write(f"Open this link in your browser: {link}")

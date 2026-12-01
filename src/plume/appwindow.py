@@ -131,6 +131,7 @@ class Window:
         self._driver: threading.Thread | None = None
         self.window = None
         self.app = None
+        self._paged = False              # set once the app's page has been sent to the window
         self.failure: BaseException | None = None
 
     # -- what the app and the signal handlers call
@@ -159,11 +160,13 @@ class Window:
     def _loaded(self):
         """A page has loaded.  One that is not the bridge's goes back to Plume's own page.
 
-        Before the app is up the window shows only its skeleton, which has no script and
-        no links, so there is nothing to hold.  Returns whether it sent the window back.
+        Until the app's page has been sent the window shows only its skeleton, which has
+        no script and no links, so there is nothing to hold, and a link sent then would be
+        a second one.  Returns whether it sent the window back.
         """
         app, window = self.app, self.window
-        if app is None or window is None or self._ours.is_set() or self.quitting:
+        if not self._paged or app is None or window is None or self._ours.is_set() \
+                or self.quitting:
             return False
         try:
             url = window.get_current_url()
@@ -199,6 +202,7 @@ class Window:
             if self._quit.is_set():
                 self.app.quit()
             else:
+                self._paged = True
                 self.window.load_url(self.app.server.first_url())
             while not self.app.wait(WAKE_S):
                 self._wake()

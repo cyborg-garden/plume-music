@@ -180,11 +180,14 @@ def test_a_second_launch_under_a_launcher_shows_the_first_apps_link(library, sta
     try:
         assert up.wait(10)
         shown = []
-        monkeypatch.setattr(plume_app, "_show_line", shown.append)
+        monkeypatch.setattr(plume_app, "_show_line",
+                            lambda line, wait=False: shown.append((line, wait)))
         doc = plume_app.run(takes=library, opener=lambda url: False, launcher=FAKE_PID,
                             watcher=FakeLauncher().watcher, **QUIET)
         assert doc["already_open"] is True and doc["opened"] is False
-        assert shown == [f"Plume is already open. Open this link in your browser: {doc['link']}"]
+        # Waited for: this process exits next, and its exit would take an open box with it.
+        assert shown == [(f"Plume is already open. Open this link in your browser: {doc['link']}",
+                          True)]
     finally:
         _login(gui.fresh_url()).post("/api/quit", {})
         thread.join(20)
@@ -220,3 +223,104 @@ def test_on_windows_the_line_goes_to_a_message_box_off_the_apps_thread(monkeypat
     assert (owner, text, title) == (None, "Open this link", "Plume")
     assert flags & 0x40000              # in front, where a person sees it
     assert thread == "plume-app-link"
+
+
+def _fake_box(monkeypatch, box):
+    import ctypes
+
+    fake = type("WinDLL", (), {"user32": type("User32", (), {"MessageBoxW": staticmethod(box)})()})()
+    monkeypatch.setattr(ctypes, "windll", fake, raising=False)
+
+
+def test_a_line_shown_before_exit_waits_for_its_box(monkeypatch):
+    up, closed = threading.Event(), threading.Event()
+
+    def box(owner, text, title, flags):
+        up.set()
+        assert closed.wait(10)
+        return 1
+
+    _fake_box(monkeypatch, box)
+    caller = threading.Thread(target=lambda: plume_app._show_line("Open this link", wait=True),
+                              daemon=True)
+    caller.start()
+    assert up.wait(5)
+    caller.join(0.3)
+    assert caller.is_alive()            # held while the box is open
+    closed.set()
+    caller.join(5)
+    assert not caller.is_alive()
+
+
+def test_a_second_launch_under_a_launcher_returns_only_once_its_box_is_closed(library, state, monkeypatch):  # noqa: F811
+    up = threading.Event()
+
+    def wait(running):
+        up.set()
+        assert running.wait(20)
+
+    first = threading.Thread(target=lambda: plume_app.run(takes=library, opener=lambda url: True,
+                                                          wait=wait, **QUIET), daemon=True)
+    first.start()
+    try:
+        assert up.wait(10)
+        boxes, closed = [], threading.Event()
+
+        def box(owner, text, title, flags):
+            boxes.append(text)
+            assert closed.wait(10)
+            return 1
+
+        _fake_box(monkeypatch, box)
+        docs = []
+        second = threading.Thread(target=lambda: docs.append(plume_app.run(
+            takes=library, opener=lambda url: False, launcher=FAKE_PID,
+            watcher=FakeLauncher().watcher, **QUIET)), daemon=True)
+        second.start()
+        second.join(1.0)
+        assert second.is_alive() and not docs      # the box is up: run has not returned
+        closed.set()
+        second.join(10)
+        assert docs and docs[0]["already_open"] is True
+        assert boxes == [f"Plume is already open. Open this link in your browser: {docs[0]['link']}"]
+    finally:
+        _login(gui.fresh_url()).post("/api/quit", {})
+        first.join(20)
+
+
+# ------------------------------------------------------------------ when the watch starts
+
+def test_the_launcher_is_watched_before_the_app_starts(library, state, monkeypatch):  # noqa: F811
+    launcher = FakeLauncher()
+    real = plume_app.App.start
+    seen = []
+
+    def start(self):
+        seen.append(list(launcher.watched))
+        launcher.end()                  # gone in the middle of startup
+        assert launcher.watches[0].gone.wait(5)
+        return real(self)
+
+    monkeypatch.setattr(plume_app.App, "start", start)
+    done = []
+    plume_app.run(takes=library, opener=lambda url: True, wait=lambda r: done.append(r.wait(10)),
+                  launcher=FAKE_PID, watcher=launcher.watcher, **QUIET)
+    assert seen == [[FAKE_PID]] and done == [True]
+
+
+def test_a_window_app_quits_once_its_launcher_is_gone(library, state, monkeypatch):  # noqa: F811
+    from test_app_window import FakeToolkit, _no_browser, _page_link
+
+    monkeypatch.setattr(gui, "open_in_browser", _no_browser)
+    launcher = FakeLauncher()
+
+    def person(window):
+        _page_link(window)
+        launcher.end()
+
+    toolkit = FakeToolkit(person)
+    doc = plume_app.run(takes=library, window=toolkit, launcher=FAKE_PID,
+                        watcher=launcher.watcher, **QUIET)
+    (window,) = toolkit.windows
+    assert launcher.watched == [FAKE_PID] and window.closed_by == "plume"
+    assert doc["already_open"] is False and doc["take_stopped"] is True

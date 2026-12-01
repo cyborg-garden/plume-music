@@ -311,6 +311,17 @@ def test_the_skeleton_is_left_alone_before_the_app_is_up():
     assert shell._loaded() is False      # noqa: SLF001 - no app yet: nothing to go back to
 
 
+def test_a_load_before_the_page_is_sent_mints_no_second_link():
+    shell = appwindow.Window(FakeToolkit(), wake=lambda: None)
+    shell.window = FakeWindow("Plume", {})
+    minted = []
+    server = type("Server", (), {"origin": "http://127.0.0.1:5555",
+                                 "first_url": lambda self: minted.append(1) or "x"})()
+    shell.app = type("App", (), {"server": server, "quitting": False})()
+    shell.window.load_url("file:///skeleton")
+    assert shell._loaded() is False and minted == []    # noqa: SLF001
+
+
 @pytest.mark.parametrize("url, ok", [
     ("http://127.0.0.1:5555/", True),
     ("http://127.0.0.1:5555/auth?token=x", True),

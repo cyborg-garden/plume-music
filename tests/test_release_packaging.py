@@ -196,6 +196,10 @@ def test_the_launcher_starts_the_console_program_with_no_window_and_waits(entry,
     assert argv[1:] == ["--selfcheck-hidden-stop", "x"]
     assert kw["creationflags"] == entry.CREATE_NO_WINDOW == 0x08000000
     assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+    # The console program is told who to quit after, and keeps the rest of the environment.
+    assert kw["env"][entry.LAUNCHER_ENV] == str(os.getpid())
+    assert {k: v for k, v in kw["env"].items() if k != entry.LAUNCHER_ENV} == {
+        k: v for k, v in os.environ.items() if k != entry.LAUNCHER_ENV}
 
 
 def test_the_launcher_hands_every_argument_on_and_runs_nothing_itself(entry, monkeypatch):

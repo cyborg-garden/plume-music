@@ -15,6 +15,10 @@ starts ``plume-cli.exe`` with the same arguments, in a console that has no windo
 and waits for it.  So the app, and every take it starts, run in a console: the
 Ctrl-Break that ends a take gracefully needs one, and a program with no console
 cannot send it.
+
+``Plume.exe`` names itself to ``plume-cli.exe`` in :data:`LAUNCHER_ENV`.  ``plume
+app`` watches that process and quits the way Quit does once it is gone, so ending
+``Plume.exe`` or a crash of it never leaves the bridge or a take running unseen.
 """
 import os
 import subprocess
@@ -26,6 +30,8 @@ WINDOWED_EXE = "Plume.exe"
 CONSOLE_EXE = "plume-cli.exe"
 #: A console program started with this gets a console with no window.
 CREATE_NO_WINDOW = 0x08000000
+#: The launcher's pid, for the console program.  Keep in step with plume.app.LAUNCHER_ENV.
+LAUNCHER_ENV = "PLUME_LAUNCHER_PID"
 
 
 def _window():
@@ -41,10 +47,15 @@ def is_windowed_launcher() -> bool:
 
 
 def run_console_program(args, popen=subprocess.Popen) -> int:
-    """Start the console program beside this one, with no window, and wait for it."""
+    """Start the console program beside this one, with no window, and wait for it.
+
+    It is told this process's pid, so ``plume app`` can quit once this process is gone.
+    """
     console = os.path.join(os.path.dirname(sys.executable), CONSOLE_EXE)
+    env = {**os.environ, LAUNCHER_ENV: str(os.getpid())}
     proc = popen([console, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                 stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, close_fds=True)
+                 stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, close_fds=True,
+                 env=env)
     return int(proc.wait() or 0)
 
 

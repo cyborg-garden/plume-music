@@ -165,6 +165,9 @@ jobs:
             echo "MOUNTED=$mnt" >> "$GITHUB_ENV"
             [ -f "$mnt/notices/THIRD-PARTY-NOTICES.txt" ] || { echo "::error::no notices on the image"; exit 1; }
             [ -L "$mnt/Applications" ] || { echo "::error::no Applications link on the image"; exit 1; }
+            [ -f "$mnt/.VolumeIcon.icns" ] || { echo "::error::no volume icon on the image"; exit 1; }
+            flags="$(xattr -px com.apple.FinderInfo "$mnt" | tr -d ' \n' | cut -c17-18)"
+            (( 0x${flags:-00} & 0x04 )) || { echo "::error::the volume's custom-icon flag is not set"; exit 1; }
             codesign --verify --deep --strict "$mnt/Plume.app"
             exe="$mnt/Plume.app/Contents/MacOS/plume"
             extra="--expect-app"

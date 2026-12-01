@@ -1,4 +1,4 @@
-# From a terminal or a coding agent
+# Commands and coding agents
 
 Everything the page does, a terminal can do, and so can a coding agent that has access to
 this machine. The commands below work alongside the page: a cue typed in a terminal

@@ -1,7 +1,8 @@
 /* Settings' Connectors: a DAW, and a coding agent. Pure words and choices, so they can be
    tested without a browser. The page builds them with textContent only.
 
-   The DAW steps say only what docs/PLAYING.md, docs/daw/logic.md and docs/design/daw.md say.
+   The DAW steps say only what docs/PLAYING.md, docs/daw/logic.md, docs/design/daw.md and
+   plume ableton's own messages say.
    The agent's message follows docs/agents.md. The page's band goes out on a port Plume makes
    of its own, called plume, that is there only while a take runs. */
 
@@ -22,21 +23,30 @@ const DURING_LEAD = function (what) {
   return 'The plume input is there only while a take runs, so you set ' + what + ' up during your first take. Steps 2 to 5 stay on the take\'s screen, under Details.';
 };
 
+/* Live records through plume ableton (src/plume/daw/ableton.py, docs/design/daw.md), which talks
+   to Live through AbletonOSC. The page has no button for it, so the person's coding agent runs
+   it: the agent's message below says how. start moves Live's transport, so it is only on asking. */
+export const ABLETON_TRACKS = ['Plume Bass', 'Plume Keys', 'Plume Lead', 'Plume Arp', 'Plume Shimmer', 'Plume Sub', 'Plume Other', 'Plume Drums'];
+
 export const DAWS = [
-  { id: 'ableton', name: 'Ableton Live', untried: 'Not yet tried with a real copy of Live.', lead: DURING_LEAD('Live'), steps: [
+  { id: 'ableton', name: 'Ableton Live', untried: 'Not yet tried with a real copy of Live.',
+    lead: 'Your coding agent makes Live record, from the message under Coding agent. Steps 4 and 5 stay on the take\'s screen, under Details.', steps: [
+    'Install AbletonOSC from github.com/ideoforms/AbletonOSC, as its own page says, and start Live again. Then in Live\'s Settings, under Link, Tempo & MIDI, choose AbletonOSC as a Control Surface.',
+    'Make a MIDI track for each part, with an instrument on each, named exactly ' + ABLETON_TRACKS.slice(0, -1).join(', ') + ' and ' + ABLETON_TRACKS[ABLETON_TRACKS.length - 1] + '. Then ask your agent to run \u201Cplume ableton check\u201D. It only reads, and names what is missing.',
     SWITCH_THEN_START,
-    'In Live, open Settings, then Link, Tempo & MIDI. On the plume input, turn Track on. Leave Sync and Remote off.',
-    'Make a MIDI track for each part. Set MIDI From to plume and the part\'s channel, and Monitor to In.',
-    'Put an instrument on each track. A Drum Rack on channel 10 already has kick, snare and hats in place.',
-    'Arm the tracks to record what the band plays.'
-  ], during: { title: 'Set up Live', from: 2 } },
+    'Ask your agent to run \u201Cplume ableton start\u201D. It waits for the plume input, points each track at its channel, arms it, and records after the last clip. If plume never shows up, in Live\'s Settings, under Link, Tempo & MIDI, turn Track on for the plume input.',
+    'When you finish, press Stop here, then ask your agent to run \u201Cplume ableton stop\u201D.'
+  ], during: { title: 'Record in Live', from: 4 } },
   { id: 'logic', name: 'Logic Pro', untried: 'Not yet tried in Logic.', lead: 'Set Logic up once, then follow the last step for each take.', steps: [
     'Make a project with eight software instrument tracks, one per part, each with an instrument.',
     'In each track\'s inspector, set MIDI In Channel to the part\'s channel. Leave MIDI In Port on All.',
-    'Record-enable all eight tracks, so each plays only its own part. If the button is hidden: Track > Configure Track Header > Record Enable.',
+    'Record-enable all eight tracks, so each plays only its own part. If the button is hidden: Track > Configure Track Header > Record Enable. If every track still plays every part, look in File > Project Settings > Recording for a setting that splits incoming MIDI by channel across record-enabled tracks, and turn it on.',
     'Save it with File > Save as Template. Then turn on Band plays through a DAW, below.',
-    'For each take: open the template, press record in Logic, then press Start here. Plume does not press record for you.'
-  ], during: { title: 'In Logic', from: 0, steps: ['When you finish, press Stop here, then press stop in Logic.'] } },
+    'For each take: open the template, press record in Logic, then press Start here. Plume does not press record for you. If Logic does not see plume, press Start here first, then open the project.'
+  ], during: { title: 'In Logic', from: 0, steps: [
+    'If Logic does not see plume, open the project now, while the take runs, then press record in Logic.',
+    'When you finish, press Stop here, then press stop in Logic.'
+  ] } },
   { id: 'other', name: 'Another DAW', untried: 'Not yet tried in a real DAW.', lead: DURING_LEAD('your DAW'), steps: [
     SWITCH_THEN_START,
     'In your DAW, choose the MIDI input called plume.',
@@ -91,8 +101,11 @@ export const AGENT_MESSAGE = [
   '',
   '- Never start a take, and never set PLUME_ALLOW_AUDIO, unless I ask you to in this conversation. A take makes real sound in the room.',
   '- End the tune only when I ask: the words take it out, wrap it up, last chorus and stop all end it.',
+  '- End the take: `plume stop`, only when I ask you to stop it. It finishes the bar and keeps the recording.',
   '- Find the take: `plume sessions --json`. Each session has "socket" and "record_dir". No sessions means nothing is playing. Say so and wait. Plume finds the app\'s take in the system temp folder, under plume-sessions, so if you run in a sandbox with its own TMPDIR, it may see nothing. Tell me if so.',
   '- Steer: `plume cue "busier" --json`. Main words: busier, sparser, faster, slower, half time, double time, ritard, next section, previous section, go to the chorus, louder, quieter, darker, brighter, warmer, wet, dry, take it out. Common synonyms work too, and "too X" does the opposite of X. The "parsed" field of the --json reply says how plume read your words. A cue lands at the next phrase unless you add --at now, --at next-bar or --at next-section.',
+  '- With more than one take running, name the one you mean: add `--socket <socket>` to plume cue, and stop it with `plume stop --pid <pid>`. Both come from `plume sessions --json`.',
+  '- Ableton Live: `plume ableton check` only reads. `plume ableton start` makes Live record. It needs PLUME_ALLOW_AUDIO=1 for that one run, so run it only when I ask. `plume ableton stop` stops Live and turns record off.',
   '- The reply means the take queued the cue, not that the music changed. To see what happened, read <record_dir>/decisions.ndjson: a row with form.applied_cue set is where a cue landed, form.dropped_cue is one that ran out of time.',
   '- Watch: `plume watch <record_dir> --every 8 --changes-only` prints a JSON line as the take goes. Trust section, stage, key and chord. Trust a you_* field only when you_trusted names it.'
 ].join('\n');

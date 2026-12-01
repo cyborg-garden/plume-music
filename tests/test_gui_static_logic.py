@@ -287,11 +287,15 @@ LIVE_LOST_HINT = "'Lost touch with plume gui. If it has closed, plume stop still
 #: names that page and asks nothing of the player, so the page's name is let through.
 TERMINAL_GUIDE_LINK = ("goGuide('terminal')",)
 PAGE_COMMANDS = re.compile(r"plume gui|plume stop|\b(?:terminal|command|pip)\b", re.IGNORECASE)
+#: The message the coding agent connector copies is written for the agent, not the player: the
+#: agent runs plume stop when she asks.  The page shows it only behind "Show the message".
+AGENT_MESSAGE_BLOCK = re.compile(r"export const AGENT_MESSAGE = \[.*?\]\.join\('\\n'\);", re.DOTALL)
 
 
 def page_commands(text):
     """The command-line steps the page's words hand the player, comments aside."""
     text = re.sub(r"/\*.*?\*/|<!--.*?-->", "", text, flags=re.DOTALL)
+    text = AGENT_MESSAGE_BLOCK.sub("", text)
     for allowed in (LIVE_LOST_HINT, *TERMINAL_GUIDE_LINK):
         text = text.replace(allowed, "")
     return sorted({found.lower() for found in PAGE_COMMANDS.findall(text)})
@@ -320,6 +324,14 @@ def test_no_page_text_sends_the_player_to_a_terminal():
     "<button id=\"settings-terminal\">Open a terminal</button>"])
 def test_the_terminal_check_sees_a_command_however_it_is_spelled(line):
     assert page_commands(line) != []
+
+
+def test_only_the_agents_own_message_may_name_plume_stop():
+    """The copied message is the agent's, so it may say plume stop. Words outside it may not."""
+    message = "export const AGENT_MESSAGE = [\n  '- End the take: `plume stop`.'\n].join('\\n');"
+    assert page_commands(message) == []
+    assert page_commands(message + "\nconst note = 'Run plume stop.';") == ["plume stop"]
+    assert page_commands("const AGENT_MESSAGE = ['plume stop'].join(' ');") == ["plume stop"]
 
 
 @pytest.mark.parametrize("line", [
@@ -458,12 +470,29 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
         assert during["steps"][:len(daw["steps"]) - start - 1] == daw["steps"][start + 1:]
         assert any("turn on band plays through a daw" in step.lower() for step in daw["steps"][:start + 1])
     ableton, logic, other = daws
-    # Live and other DAWs only see the plume input while a take runs: switch and Start come first.
-    for daw in (ableton, other):
-        assert daw["steps"][0] == "Turn on Band plays through a DAW, below. Then press Start."
-        assert "Steps 2 to 5 stay on the take's screen, under Details." in daw["lead"]
-        assert connectors_js(tmp_path, f"connectors.dawDuring('{daw['id']}')") == {
-            "title": daw["during"]["title"], "start": 2, "steps": daw["steps"][1:]}
+    # Another DAW only sees the plume input while a take runs: switch and Start come first.
+    assert other["steps"][0] == "Turn on Band plays through a DAW, below. Then press Start."
+    assert "Steps 2 to 5 stay on the take's screen, under Details." in other["lead"]
+    assert connectors_js(tmp_path, "connectors.dawDuring('other')") == {
+        "title": other["during"]["title"], "start": 2, "steps": other["steps"][1:]}
+    # Live records through plume ableton: AbletonOSC as a control surface, then the check, then
+    # Start here, then start and stop, which the coding agent runs.
+    steps = ableton["steps"]
+    assert "AbletonOSC" in steps[0] and "Control Surface" in steps[0] and "Link, Tempo & MIDI" in steps[0]
+    assert "plume ableton check" in steps[1]
+    for name in ("Plume Bass", "Plume Keys", "Plume Lead", "Plume Arp", "Plume Shimmer", "Plume Sub",
+                 "Plume Other", "Plume Drums"):
+        assert name in steps[1], name
+    assert steps[2] == "Turn on Band plays through a DAW, below. Then press Start."
+    assert "plume ableton start" in steps[3] and "turn Track on for the plume input" in steps[3]
+    assert steps[4].index("press Stop here") < steps[4].index("plume ableton stop")
+    assert "Steps 4 and 5 stay on the take's screen, under Details." in ableton["lead"]
+    assert connectors_js(tmp_path, "connectors.dawDuring('ableton')") == {
+        "title": "Record in Live", "start": 4, "steps": steps[3:]}
+    # Every command a step names is one plume ableton has.
+    for step in steps:
+        for action in re.findall(r"plume ableton (\w+)", step):
+            assert action in ("check", "start", "stop")
     # Logic follows docs/daw/logic.md: the project is built and saved once, then each take is
     # open the template, press record in Logic, and only then Start.
     assert "Save as Template" in logic["steps"][3] and "turn on Band plays through a DAW" in logic["steps"][3]
@@ -471,7 +500,12 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
     assert last.index("open the template") < last.index("press record in Logic") < last.index("press Start")
     assert not any("press Start" in step for step in logic["steps"][:-1])
     assert "Leave MIDI In Port on All" in logic["steps"][1]
+    # The two fallbacks from docs/daw/logic.md: a setting that splits MIDI by channel, and a
+    # project opened after plume's port is there.
+    assert "File > Project Settings > Recording" in logic["steps"][2] and "splits incoming MIDI by channel" in logic["steps"][2]
+    assert last.index("press record in Logic") < last.index("If Logic does not see plume, press Start here first, then open the project.")
     assert connectors_js(tmp_path, "connectors.dawDuring('logic')")["steps"] == [
+        "If Logic does not see plume, open the project now, while the take runs, then press record in Logic.",
         "When you finish, press Stop here, then press stop in Logic."]
     assert connectors_js(tmp_path, "connectors.dawDuring('cubase')") is None
     assert connectors_js(tmp_path, "connectors.dawOf('nope')") is None

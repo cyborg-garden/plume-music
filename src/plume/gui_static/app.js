@@ -1301,7 +1301,8 @@ function openSettings(section) {
   drawSettingsNote();
   /* Connectors is a part of Settings with an address of its own, so home can point at it. */
   const toConnectors = section === 'connectors', unsettled = !S.home;
-  if (toConnectors) $('connectors').scrollIntoView({ block: 'start' });
+  /* Keyboard focus goes there too, so the next Tab is inside Connectors, not back at the top. */
+  if (toConnectors) { $('connectors').scrollIntoView({ block: 'start' }); $('connectors').focus({ preventScroll: true }); }
   /* A device plugged in since the page opened shows up here. Before the first answer the DAW
      row is hidden, so the section moves once it comes: it is scrolled to again then. */
   loadHome().then(function () {

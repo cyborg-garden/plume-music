@@ -124,10 +124,10 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 .connector { border-top: 1px solid var(--hairline); color: var(--secondary); font-size: 14px; }
 .connector:last-child { border-bottom: 1px solid var(--hairline); }
 /* A block summary, not a flex one: older WebKit, as in the app's own window, lays flex summaries out oddly. */
-.connector > summary { cursor: pointer; padding: 10px 0; display: block; list-style: none; }
-.connector > summary::-webkit-details-marker { display: none; }
-.connector > summary::before { content: "+"; display: inline-block; font: 400 14px var(--mono); width: 1ch; margin-right: 10px; color: var(--secondary); }
-.connector[open] > summary::before { content: "\2212"; }
+.connector > summary, #agent-show > summary { cursor: pointer; padding: 10px 0; display: block; list-style: none; }
+.connector > summary::-webkit-details-marker, #agent-show > summary::-webkit-details-marker { display: none; }
+.connector > summary::before, #agent-show > summary::before { content: "+"; display: inline-block; font: 400 14px var(--mono); width: 1ch; margin-right: 10px; color: var(--secondary); }
+.connector[open] > summary::before, #agent-show[open] > summary::before { content: "\2212"; }
 .conn-name { color: var(--text); font-size: 16px; }
 .conn-state { float: right; font-size: 13px; line-height: 24px; }
 .conn-body { display: flex; flex-direction: column; gap: 8px; padding: 0 0 16px calc(1ch + 10px); }
@@ -141,7 +141,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #daw-steps li::marker { color: var(--secondary); font: 400 13px var(--mono); }
 #daw-untried { font-style: italic; }
 #daw-lead { color: var(--secondary); }
-#agent-show summary { cursor: pointer; padding: 2px 0; }
+#agent-show > summary { padding: 2px 0; }
 #live-daw-title { margin: 0; color: var(--text); }
 #live-daw-steps { margin: 4px 0 0; padding-left: 1.4em; color: var(--text); line-height: 1.5; }
 #live-daw-steps li { margin: 0 0 6px; }

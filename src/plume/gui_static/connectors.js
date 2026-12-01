@@ -34,7 +34,7 @@ export const DAWS = [
     'Install AbletonOSC from github.com/ideoforms/AbletonOSC, as its own page says, and start Live again. Then in Live\'s Settings, under Link, Tempo & MIDI, choose AbletonOSC as a Control Surface.',
     'Make a MIDI track for each part, with an instrument on each, named exactly ' + ABLETON_TRACKS.slice(0, -1).join(', ') + ' and ' + ABLETON_TRACKS[ABLETON_TRACKS.length - 1] + '. Then ask your agent to run \u201Cplume ableton check\u201D. It only reads, and names what is missing.',
     SWITCH_THEN_START,
-    'Ask your agent to run \u201Cplume ableton start\u201D. It waits for the plume input, points each track at its channel, arms it, and records after the last clip. If plume never shows up, in Live\'s Settings, under Link, Tempo & MIDI, turn Track on for the plume input.',
+    'Before you count in, ask your agent to run \u201Cplume ableton start\u201D. It waits for the plume input, points each track at its channel, arms it, turns Live\'s metronome off, and records after the last clip. Count in once your agent says Live is recording. If your agent says Live does not list plume, in Live\'s Settings, under Link, Tempo & MIDI, turn Track on for the plume input. If it says the arrangement loop or punch in or out is on, turn that off in Live\'s transport bar and ask again. The metronome stays off after the take.',
     'When you finish, press Stop here, then ask your agent to run \u201Cplume ableton stop\u201D.'
   ], during: { title: 'Record in Live', from: 4 } },
   { id: 'logic', name: 'Logic Pro', untried: 'Not yet tried in Logic.', lead: 'Set Logic up once, then follow the last step for each take.', steps: [

@@ -485,6 +485,12 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
         assert name in steps[1], name
     assert steps[2] == "Turn on Band plays through a DAW, below. Then press Start."
     assert "plume ableton start" in steps[3] and "turn Track on for the plume input" in steps[3]
+    # The take waits for a count, and Live records only once start has run (docs/design/daw.md,
+    # A take): the count-in comes after plume ableton start, never before it.
+    assert steps[3].index("Before you count in") < steps[3].index("plume ableton start") \
+        < steps[3].index("Count in once your agent says Live is recording")
+    assert "If your agent says Live does not list plume" in steps[3]
+    assert "arrangement loop or punch in or out is on" in steps[3] and "metronome" in steps[3]
     assert steps[4].index("press Stop here") < steps[4].index("plume ableton stop")
     assert "Steps 4 and 5 stay on the take's screen, under Details." in ableton["lead"]
     assert connectors_js(tmp_path, "connectors.dawDuring('ableton')") == {

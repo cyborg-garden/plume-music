@@ -914,10 +914,12 @@ class TestOnlyLiveIsHeard:
             forged = ableton.encode("/live/song/get/is_playing", True)
             honest = ableton.encode("/live/song/get/is_playing", False)
 
+            OTHER_LOOPBACK = LOOPBACK.rsplit(".", 1)[0] + ".2"  # another loopback sender
+
             class Inbox:
                 """Hands out a forged answer first, then the real one."""
                 queue = [(forged, (LOOPBACK, fake.reply_port + 1)),
-                         (forged, ("127.0.0.2", fake.port)),
+                         (forged, (OTHER_LOOPBACK, fake.port)),
                          (honest, (LOOPBACK, fake.port))]
 
                 def settimeout(self, _t):

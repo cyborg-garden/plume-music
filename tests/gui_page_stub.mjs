@@ -71,7 +71,7 @@ function store() {
     removeItem: (k) => map.delete(k) };
 }
 
-export async function start(html, { takes, docs, guide = null, home = null, live = null, address = '#k=' + 'ab'.repeat(32), pinned = null, stored = null, setup = null, app = false, reopens = true, keyless = 'served' }) {
+export async function start(html, { takes, docs, guide = null, home = null, live = null, address = '#k=' + 'ab'.repeat(32), pinned = null, stored = null, setup = null, app = false, reopens = true, keyless = 'served', local = null }) {
   const page = { byId: new Map(), activeElement: null, calls: [], held: [], frames: [], rects: {}, failNext: {}, saved: {},
     home, live: live || { state: 'idle' }, replies: {}, down: false, later: new Map(),
     /* What the bridge says of a take's video until a test says otherwise. */
@@ -101,6 +101,8 @@ export async function start(html, { takes, docs, guide = null, home = null, live
     go(delta) { at += delta; location.hash = back[at]; (windowListeners.popstate || []).forEach((fn) => fn({})); }
   };
   page.local = store();
+  /* local: what this browser kept from before the page opened. */
+  for (const [k, v] of Object.entries(local || {})) page.local.map.set(k, v);
   page.session = store();
   if (stored) page.session.map.set('plume-key', stored);
   const reply = (status, doc) => ({ ok: status < 400, status, json: async () => doc });

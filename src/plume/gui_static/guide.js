@@ -6,7 +6,7 @@
    without a browser. renderGuide only builds elements from that tree. */
 
 /* Links may only go to the page's own screens. Anything else shows as its words. */
-const SAFE_LINK = /^#\/(?:guide\/[a-z0-9-]{1,40}|settings|takes)?$/;
+const SAFE_LINK = /^#\/(?:guide\/[a-z0-9-]{1,40}|settings(?:\/connectors)?|takes)?$/;
 
 export function safeHref(href) {
   return SAFE_LINK.test(href) ? href : null;

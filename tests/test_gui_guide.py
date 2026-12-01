@@ -88,6 +88,8 @@ def test_the_guide_uses_only_what_the_renderer_understands():
 def test_every_link_goes_to_a_real_page():
     for name, text in PAGES.items():
         for target in re.findall(r"\]\(([^)]*)\)", text):
+            if target == "#/settings/connectors":   # Settings' Connectors, the one other screen linked
+                continue
             found = re.fullmatch(r"#/guide/([a-z0-9-]+)", target)
             assert found and found.group(1) in gui.GUIDE_PAGES, f"{name}: {target}"
 

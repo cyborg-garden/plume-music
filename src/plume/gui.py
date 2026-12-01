@@ -93,6 +93,8 @@ STATIC_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "guide.js": "text/javascript; charset=utf-8",
     "video.js": "text/javascript; charset=utf-8",
+    "connectors.js": "text/javascript; charset=utf-8",
+    "icon.svg": "image/svg+xml",
     "fonts/schibsted-grotesk-latin-400-normal.woff2": "font/woff2",
     "fonts/schibsted-grotesk-latin-500-normal.woff2": "font/woff2",
     "fonts/dm-mono-latin-400-normal.woff2": "font/woff2",

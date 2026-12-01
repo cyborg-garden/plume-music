@@ -11,6 +11,7 @@
   --mass-hi: #F4F2EC; --mass-mid: #A9A79F; --mass-lo: #1F1E1C;
   --land: #C4C2BB; --ridge: #5E5D58;
   --grain-ink: #000000; --grain-strength: 1; --rim: .3;
+  --sun: #A4561C;
   --sans: "Schibsted Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: "DM Mono", ui-monospace, Menlo, Consolas, monospace;
   --gl: max(16px, env(safe-area-inset-left, 0px));
@@ -25,6 +26,7 @@
   --mass-hi: #D5DEFF; --mass-mid: #3B56C4; --mass-lo: #030722;
   --land: #0B1766; --ridge: #8EA2F5;
   --grain-ink: #FFFFFF; --grain-strength: .3; --rim: 1;
+  --sun: #FFC98A;
 }
 
 * { box-sizing: border-box; }
@@ -55,7 +57,10 @@ button { cursor: pointer; }
 
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding-top: 14px; min-height: 48px; }
 #wordmark, .navlink { background: none; border: 0; padding: 6px 0; min-height: 32px; }
-#wordmark { font-weight: 500; font-size: 17px; letter-spacing: -.01em; }
+#wordmark { font-weight: 500; font-size: 17px; letter-spacing: -.01em; display: inline-flex; align-items: center; gap: 7px; }
+/* Plume's stone, drawn in the words' own colour, so it reads by day and by night. */
+#mark { width: 21px; height: 24px; flex: none; margin-top: -3px; }
+#mark .sun { fill: var(--sun); }
 .navlink { color: var(--secondary); white-space: nowrap; }
 .navlink:hover, #wordmark:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .spacer { flex: 1; }
@@ -99,8 +104,8 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #home-elsewhere p { margin: 0; font-size: 19px; }
 #sound-rows { color: var(--secondary); font-size: 14px; }
 #hear-row, #send-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 32px; cursor: pointer; }
-#hear-me, #send-me { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1px solid var(--hairline); border-radius: 2px; background: none; cursor: pointer; }
-#hear-me:checked, #send-me:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--field); }
+#hear-me, #send-me, #midi-out, #midi-only { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1px solid var(--hairline); border-radius: 2px; background: none; cursor: pointer; }
+#hear-me:checked, #send-me:checked, #midi-out:checked, #midi-only:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--field); }
 #hear-short, #hear-direct, #send-words, #room-output { margin: 0; }
 #settings-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 14px; align-items: baseline; color: var(--secondary); font-size: 14px; }
 #output-note { grid-column: 2; margin: -4px 0 0; }
@@ -110,9 +115,43 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #set-folder { font: 400 13px var(--mono); overflow-wrap: anywhere; color: var(--text); }
 #hear-words { padding-top: 12px; }
 #sound-more summary { cursor: pointer; padding: 4px 0; }
-#midi-more { color: var(--secondary); font-size: 14px; }
-#midi-more summary { cursor: pointer; padding: 4px 0; }
-#midi-more label { display: block; padding: 4px 0; color: var(--text); }
+/* Connectors: one closed row each, opening into the steps that come next. */
+#connectors { display: flex; flex-direction: column; margin-top: 6px; }
+#connectors:focus { outline: none; }
+#connectors h2 { font-size: 15px; font-weight: 500; margin: 0 0 4px; }
+.connector { border-top: 1px solid var(--hairline); color: var(--secondary); font-size: 14px; }
+.connector:last-child { border-bottom: 1px solid var(--hairline); }
+/* A block summary, not a flex one: older WebKit, as in the app's own window, lays flex summaries out oddly. */
+.connector > summary { cursor: pointer; padding: 10px 0; display: block; list-style: none; }
+.connector > summary::-webkit-details-marker { display: none; }
+.connector > summary::before { content: "+"; display: inline-block; font: 400 14px var(--mono); width: 1ch; margin-right: 10px; color: var(--secondary); }
+.connector[open] > summary::before { content: "\2212"; }
+.conn-name { color: var(--text); font-size: 16px; }
+.conn-state { float: right; font-size: 13px; line-height: 24px; }
+.conn-body { display: flex; flex-direction: column; gap: 8px; padding: 0 0 16px calc(1ch + 10px); }
+.conn-body p { margin: 0; }
+.conn-body > p:first-child { color: var(--text); }
+.seg.pick { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
+.seg.pick button { padding: 6px 0; font-size: 14px; }
+#daw-guide { display: flex; flex-direction: column; gap: 8px; }
+#daw-steps { margin: 4px 0 0; padding-left: 1.4em; color: var(--text); line-height: 1.5; }
+#daw-steps li { margin: 0 0 6px; padding-left: 2px; }
+#daw-steps li::marker { color: var(--secondary); font: 400 13px var(--mono); }
+#daw-untried { font-style: italic; }
+#daw-lead { color: var(--secondary); }
+#agent-show summary { cursor: pointer; padding: 2px 0; }
+#live-daw-title { margin: 0; color: var(--text); }
+#live-daw-steps { margin: 4px 0 0; padding-left: 1.4em; color: var(--text); line-height: 1.5; }
+#live-daw-steps li { margin: 0 0 6px; }
+#midi-more label { display: flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--text); cursor: pointer; }
+#midi-row { margin-top: 6px; border-top: 1px solid var(--hairline); padding-top: 12px !important; }
+#agent-message { font: 400 12px/1.55 var(--mono); color: var(--text); margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow-y: auto; }
+#agent-copy-row { display: flex; align-items: center; gap: 12px; }
+#agent-copy { padding: 6px 16px; font-size: 14px; }
+#agent-next { color: var(--text); margin-top: 6px; }
+#agent-asks { margin: 0; padding-left: 1.3em; color: var(--text); }
+#agent-guide { align-self: flex-start; }
+#home-connectors { align-self: flex-start; margin-top: -8px; }
 #again-row { margin: 0; color: var(--secondary); }
 #settings-done { align-self: flex-start; }
 .textlink { background: none; border: 0; padding: 6px 0; min-height: 32px; font-size: 14px; color: var(--secondary); text-decoration: underline; text-underline-offset: 3px; text-align: left; overflow-wrap: anywhere; }

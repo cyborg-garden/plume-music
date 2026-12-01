@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Plume</title>
+<link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 <script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/plume.css">
 <script type="module" src="/static/app.js"></script>
@@ -14,7 +15,7 @@
 
 <div id="app">
   <header>
-    <button id="wordmark" type="button">plume</button>
+    <button id="wordmark" type="button"><svg id="mark" viewBox="310 200 520 600" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="34" stroke-linejoin="round" stroke-linecap="round"><polygon points="372,372 440,300 598,326 662,420 692,780 336,780"/><polyline points="372,372 404,428 536,446 662,420"/><polyline points="404,428 436,780"/><polyline points="536,446 566,780"/></g><circle class="sun" cx="760" cy="262" r="58"/></svg>plume</button>
     <button id="nav-takes" class="navlink" type="button">Takes</button>
     <button id="nav-settings" class="navlink" type="button">Settings</button>
     <button id="nav-guide" class="navlink" type="button">Guide</button>
@@ -49,6 +50,7 @@
       </div>
       <p id="home-note" class="note warn" role="status" hidden></p>
       <p id="home-gear" class="note"></p>
+      <button id="home-connectors" class="textlink" type="button">Connectors</button>
     </div>
     <canvas id="home-stone" width="480" height="540" aria-hidden="true"></canvas>
   </main>
@@ -88,15 +90,44 @@
         <p id="send-words" class="note" hidden></p>
         <p id="room-output" class="note" hidden></p>
       </div>
-      <details id="midi-more" hidden>
-        <summary>Play through a DAW</summary>
-        <label id="midi-row"><input id="midi-out" type="checkbox"> Band plays through a DAW (MIDI)</label>
-        <label id="midi-only-row" hidden><input id="midi-only" type="checkbox"> Mute plume's own band</label>
-        <p id="midi-words" class="note"></p>
-        <p id="midi-note" class="note warn" role="status" hidden></p>
-      </details>
+      <section id="connectors" aria-labelledby="connectors-title" tabindex="-1">
+        <h2 id="connectors-title">Connectors</h2>
+        <details id="midi-more" class="connector" hidden>
+          <summary><span class="conn-name">DAW</span> <span id="daw-state" class="conn-state"></span></summary>
+          <div class="conn-body">
+            <p id="daw-ask">Which DAW do you use?</p>
+            <span id="daw-choices" class="seg pick" role="group" aria-label="Your DAW">
+              <button id="daw-ableton" type="button" aria-pressed="false">Ableton Live</button>
+              <button id="daw-logic" type="button" aria-pressed="false">Logic Pro</button>
+              <button id="daw-other" type="button" aria-pressed="false">Another DAW</button>
+            </span>
+            <div id="daw-guide" hidden>
+              <p id="daw-lead" class="note"></p>
+              <ol id="daw-steps"></ol>
+              <p id="daw-channels" class="note"></p>
+              <p id="daw-untried" class="note"></p>
+            </div>
+            <label id="midi-row"><input id="midi-out" type="checkbox"> Band plays through a DAW (MIDI)</label>
+            <label id="midi-only-row" hidden><input id="midi-only" type="checkbox"> Mute plume's own band</label>
+            <p id="midi-only-words" class="note" hidden></p>
+            <p id="midi-words" class="note"></p>
+            <p id="midi-note" class="note warn" role="status" hidden></p>
+            <p id="daw-band-mid" class="note" hidden></p>
+          </div>
+        </details>
+        <details id="agent-more" class="connector">
+          <summary><span class="conn-name">Coding agent</span></summary>
+          <div class="conn-body">
+            <p>An agent like Claude Code can cue the band while you play. Copy this message and paste it into your agent once.</p>
+            <p id="agent-copy-row"><button id="agent-copy" class="quiet" type="button">Copy the message</button> <span id="agent-copy-note" class="note" role="status"></span></p>
+            <details id="agent-show"><summary>Show the message</summary><pre id="agent-message"></pre></details>
+            <p id="agent-next">Next: press Start, then ask your agent to</p>
+            <ul id="agent-asks"></ul>
+            <button id="agent-guide" class="textlink" type="button">More in the Guide</button>
+          </div>
+        </details>
+      </section>
       <p id="again-row"><button id="set-again" class="textlink" type="button">Set up again</button> <span id="set-again-note" class="note" role="status"></span></p>
-      <button id="settings-terminal" class="textlink" type="button">Play from a terminal or a coding agent</button>
       <button id="settings-done" class="textlink" type="button">Done</button>
     </div>
   </main>
@@ -133,6 +164,7 @@
       <details id="live-details" hidden>
         <summary>Details</summary>
         <div id="details-body">
+          <div id="live-daw" hidden><p id="live-daw-title"></p><ol id="live-daw-steps"></ol></div>
           <dl id="live-facts" hidden>
             <div><dt>Bar</dt><dd id="live-bar"></dd></div>
             <div><dt>Tempo</dt><dd id="live-tempo"></dd></div>

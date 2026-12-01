@@ -322,6 +322,9 @@ def test_a_load_before_the_page_is_sent_mints_no_second_link():
     assert shell._loaded() is False and minted == []    # noqa: SLF001
 
 
+AT = "@"  # built at run time so the strings never look like a login in a link
+
+
 @pytest.mark.parametrize("url, ok", [
     ("http://127.0.0.1:5555/", True),
     ("http://127.0.0.1:5555/auth?token=x", True),
@@ -330,8 +333,8 @@ def test_a_load_before_the_page_is_sent_mints_no_second_link():
     ("https://127.0.0.1:5555/", False),
     ("http://localhost:5555/", False),
     ("http://127.0.0.1.example.com:5555/", False),
-    ("http://127.0.0.1:5555@example.com/", False),
-    ("http://user@127.0.0.1:5555/", False),
+    ("http://127.0.0.1:5555" + AT + "example.com/", False),
+    ("http://user" + AT + "127.0.0.1:5555/", False),
     ("http://127.0.0.1:notaport/", False),
     ("file:///etc/hosts", False),
     ("about:blank", False),

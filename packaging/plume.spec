@@ -12,7 +12,10 @@
 # packaging/plume_entry.py for why they differ).
 #
 # macOS: also dist/Plume.app, the same build as an app bundle.  Sign it afterwards
-# with packaging/macsign.py: the hardened runtime is not on until then.
+# with packaging/macsign.py: the hardened runtime is not on until then.  The Mac
+# build carries pywebview, so `plume app` opens in a window of its own
+# (plume.appwindow), and refuses to build without it.  Windows and Linux open the
+# default browser and carry no window toolkit.
 #
 # Every build carries a notices folder (packaging/notices.py): inside the bundle,
 # where the self-check finds it, and at the top of dist/Plume.  PLUME_SOURCE_URL
@@ -21,7 +24,6 @@
 # imageio-ffmpeg is left out: every ffmpeg it carries is a GPL build, and one is
 # marked unredistributable (docs/design/packaging.md, Extras).
 import ctypes.util
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -49,14 +51,17 @@ plume_modules = sorted(collect_submodules("plume"))
 # mido loads its backend by name.
 third_party = ["numpy", "scipy", "soundfile", "sounddevice", "mido", "mido.backends.rtmidi",
                "rtmidi", "onnxruntime"]
-missing = [m for m in third_party if importlib.util.find_spec(m.split(".")[0]) is None]
+# The Mac window toolkit, and its Cocoa backend, which pywebview finds by name.
+window_imports, window_hidden = plume_entry.window_modules(sys.platform)
+missing = plume_entry.missing_modules([*third_party, *window_imports, *window_hidden])
 if missing:
     raise SystemExit(f"not installed, so the build would leave them out: {missing}")
 
 # The self-check reads this list back and imports each name inside the bundle.
 listing = Path(workpath) / "selfcheck_modules.txt"
 listing.parent.mkdir(parents=True, exist_ok=True)
-listing.write_text("\n".join([*plume_modules, *third_party]) + "\n", encoding="utf-8")
+listing.write_text("\n".join([*plume_modules, *third_party, *window_imports]) + "\n",
+                   encoding="utf-8")
 
 NOTICES = Path(workpath) / "notices"
 if NOTICES.exists():
@@ -88,7 +93,8 @@ a = Analysis(
     pathex=[str(SRC), str(HERE)],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[*plume_modules, *third_party, "plume_selfcheck", "plume_entry", "notices"],
+    hiddenimports=[*plume_modules, *third_party, *window_imports, *window_hidden,
+                   "plume_selfcheck", "plume_entry", "notices"],
     runtime_hooks=[str(HERE / "rth_portaudio.py")],
     # pytest: plume refuses to start a real child when pytest is loaded.  imageio_ffmpeg:
     # its ffmpeg must not ship (above).  The rest is weight nothing here uses.

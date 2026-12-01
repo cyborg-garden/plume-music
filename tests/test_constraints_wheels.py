@@ -161,3 +161,20 @@ def test_workflow_runs_on_the_same_paths_for_pr_and_main():
     push = re.search(r"push:\s*\n(?:.*\n)*?\s*paths:\s*(\[.*\])", on).group(1)
     assert pr == push
     assert ".github/workflows/constraints.yml" in pr
+
+
+def test_only_a_named_source_only_pin_may_lack_a_wheel(cw):
+    """proxy-tools ships source alone, and the release build lets it alone build from it."""
+    assert cw.SOURCE_ONLY == ("proxy-tools",)
+    pins = cw.read_pins('proxy-tools==0.1.0 ; sys_platform == "darwin"\n'
+                       'bottle==0.13.5 ; sys_platform == "darwin"\n')
+    files = {("proxy-tools", "0.1.0"): ["proxy_tools-0.1.0.tar.gz"],
+             ("bottle", "0.13.5"): ["bottle-0.13.5.tar.gz"]}
+    out = cw.gaps(pins, files, pythons=("3.12",))
+    assert out == [f"bottle==0.13.5: no wheel for Python 3.12 on {s.label}"
+                   for s in cw.SYSTEMS if s.kind == "macos"]
+
+
+def test_the_source_only_exception_is_the_one_the_release_build_makes(cw):
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert sorted(set(re.findall(r"--no-binary (\S+)", release))) == sorted(cw.SOURCE_ONLY)

@@ -5,8 +5,9 @@ name: release
 # (packaging/plume_selfcheck.py) inside what a player downloads:
 #
 # - macOS: Plume.app, signed ad-hoc with the hardened runtime and the mic
-#   entitlement (packaging/macsign.py), in a .dmg.  The check runs inside the
-#   app on the mounted image.
+#   entitlement (packaging/macsign.py), in a .dmg.  It carries pywebview, so
+#   `plume app` opens in a window of its own.  The check runs inside the app on
+#   the mounted image, and fails if the window toolkit does not import there.
 # - Windows: a .zip with Plume.exe (no console, to double-click) and
 #   plume-cli.exe (console), unpacked into a fresh folder.
 # - Linux: a .tar.gz, unpacked into a fresh folder.
@@ -120,6 +121,16 @@ jobs:
           "$py" -m pip install --no-deps -e .
           "$py" -m pip list
 
+      # The Mac app's own window.  proxy-tools, which pywebview needs, ships no
+      # wheel: it alone may build from source, and it is pure Python.
+      - name: Window toolkit (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          "$VENV_PY" -m pip install --only-binary :all: --no-binary proxy-tools \
+            -c packaging/constraints.txt pywebview
+          "$VENV_PY" -m pip check
+          "$VENV_PY" -m pip list | grep -i -E "webview|pyobjc|proxy|bottle"
+
       - name: Build
         run: |
           "$VENV_PY" -m PyInstaller packaging/plume.spec --noconfirm --distpath dist --workpath build 2>&1 | tee build.log
@@ -170,7 +181,7 @@ jobs:
             (( 0x${flags:-00} & 0x04 )) || { echo "::error::the volume's custom-icon flag is not set"; exit 1; }
             codesign --verify --deep --strict "$mnt/Plume.app"
             exe="$mnt/Plume.app/Contents/MacOS/plume"
-            extra="--expect-app"
+            extra="--expect-app --expect-window"
           else
             archive=""
             for f in release/*.tar.gz release/*.zip; do

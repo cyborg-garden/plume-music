@@ -27,6 +27,10 @@ PYTHONS = ("3.11", "3.12")
 DIRECT = ("numpy", "scipy", "soundfile", "imageio-ffmpeg",
           "sounddevice", "mido", "python-rtmidi", "onnxruntime")
 
+# Pure Python with no wheel on PyPI, so the release build lets each of these, and
+# nothing else, build from source (--no-binary).  pywebview needs proxy-tools.
+SOURCE_ONLY = ("proxy-tools",)
+
 
 @dataclass(frozen=True)
 class System:
@@ -165,7 +169,7 @@ def gaps(pins: list[Pin], files: dict[tuple[str, str], list[str]],
     for python in pythons:
         for pin in pins:
             for system in systems:
-                if not pin.applies(python, system):
+                if not pin.applies(python, system) or pin.name in SOURCE_ONLY:
                     continue
                 if not has_wheel(files[(pin.name, pin.version)], python, system):
                     out.append(f"{pin.name}=={pin.version}: no wheel for "

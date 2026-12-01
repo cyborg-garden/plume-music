@@ -16,9 +16,9 @@ anything audible are never defaults: they wait for an explicit yes.
 
 - PyInstaller, one-folder build. It starts a simulated take from inside the
   bundle on all four runners.
-- The shell is the default browser plus an in-page Quit on every system. On Mac,
-  a pywebview window is next: it passed all 8 window checks on a Mac runner,
-  including as a frozen, signed build.
+- The shell is the default browser plus an in-page Quit on Windows and Linux.
+  The Mac app carries pywebview and opens in a window of its own. It passed all
+  8 window checks on a Mac runner, including as a frozen, signed build.
 - Bundles are 164 to 329 MB unpacked. That is larger than first estimated.
   The top of that range includes ffmpeg, which v1 leaves out, so v1 ships in
   the 164 to 249 MB range.
@@ -34,7 +34,7 @@ anything audible are never defaults: they wait for an explicit yes.
 | Question | Answer |
 |---|---|
 | Bundler | PyInstaller, one-folder only. |
-| Shell | Browser plus in-page Quit everywhere. Then a pywebview window on Mac. |
+| Shell | Browser plus in-page Quit on Windows and Linux. A pywebview window on Mac. |
 | Extras | `play`, `midi` and `notes` are in. Voice is out. The bundled ffmpeg is out, for licence reasons. |
 | Formats | Mac `.dmg`. Windows `.zip`. Linux `.tar.gz`. Installers are a stretch goal. |
 | Paths | Nothing moves in v1. |
@@ -106,15 +106,31 @@ Everything runs.
 - Every wheel exists for Intel Mac on Python 3.11 and 3.12.
 - The Intel Mac build gets onnxruntime 1.23.2, which needs macOS 13 or later.
   Apple Silicon gets a newer onnxruntime. `packaging/constraints.txt` pins both.
-- pywebview depends on `proxy_tools`, which ships no wheel. A wheels-only
-  install needs an exception or a built wheel for it.
+- pywebview depends on `proxy_tools`, which ships no wheel. The Mac build
+  installs wheels only, except for `proxy-tools`, which builds from its
+  pure-Python source (`--no-binary proxy-tools`). `packaging/check_wheels.py`
+  names it as the one exception.
+- The Mac build refuses to build without pywebview and its Cocoa backend
+  (`plume_entry.window_modules`), and the release self-check
+  (`--expect-window`) fails unless they import inside the app.
 
 ## Shell: browser first, then a Mac window
 
 Step 1, on every system: the app opens the page in the default browser. The page
 gets a Quit button.
 
-Step 2, on Mac: a pywebview window (WKWebView), with no JavaScript bridge. The
+On Windows, `Plume.exe` starts `plume-cli.exe` in a console with no window and
+passes its own pid in `PLUME_LAUNCHER_PID`. `plume app` watches that process and
+quits the way Quit does once it is gone, so ending `Plume.exe` or a crash of it
+stops the bridge and any take. A link no browser took is shown in a message box,
+since that console's output goes nowhere.
+
+Step 2, on Mac: a pywebview window (WKWebView), with no app bridge. The window
+gets no `js_api`, so the page reaches Plume over HTTP only. pywebview still adds
+its own message channel to each page, and it calls no Plume code. The window
+stays on the bridge's own origin: `OPEN_EXTERNAL_LINKS_IN_BROWSER` is set
+explicitly, so a link that opens a new window goes to the default browser, and a
+page from anywhere else is replaced with a fresh link to Plume's page. The
 window check ran three ways on a Mac runner: plain, with storage kept on disk,
 and frozen and signed. Each run gave the same result.
 
@@ -127,7 +143,7 @@ and frozen and signed. Each run gave the same result.
 | Saving `mix.wav` | pass. The server writes the file. No browser download is involved. |
 | Audio playback | pass, muted. Range requests answer 206 and the playhead moves. |
 | Reveal folder | pass. The server makes the call, not the window. |
-| No JavaScript bridge | pass. |
+| No app bridge | pass. |
 
 The window came up and finished every check in about 7 seconds.
 

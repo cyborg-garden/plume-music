@@ -19,6 +19,10 @@ cannot send it.
 ``Plume.exe`` names itself to ``plume-cli.exe`` in :data:`LAUNCHER_ENV`.  ``plume
 app`` watches that process and quits the way Quit does once it is gone, so ending
 ``Plume.exe`` or a crash of it never leaves the bridge or a take running unseen.
+
+The Mac build also carries the window toolkit (:mod:`plume.appwindow`).  The names
+it needs are here, so ``plume.spec`` refuses a Mac build without them and the
+release self-check imports them inside the app.
 """
 import os
 import subprocess
@@ -32,6 +36,34 @@ CONSOLE_EXE = "plume-cli.exe"
 CREATE_NO_WINDOW = 0x08000000
 #: The launcher's pid, for the console program.  Keep in step with plume.app.LAUNCHER_ENV.
 LAUNCHER_ENV = "PLUME_LAUNCHER_PID"
+
+#: The Mac window toolkit: pywebview and what its Cocoa backend imports.  Each is
+#: imported by the release self-check inside the app.
+MAC_WINDOW_IMPORTS = ("webview", "bottle", "proxy_tools", "objc", "AppKit", "Foundation",
+                      "WebKit", "PyObjCTools.AppHelper")
+#: Named to the bundler only.  pywebview finds its backend by name when the window
+#: opens, and importing it makes the Mac application object, so the check only finds it.
+MAC_WINDOW_HIDDEN = ("webview.platforms.cocoa", "UniformTypeIdentifiers")
+
+
+def window_modules(platform: str = sys.platform) -> tuple[list[str], list[str]]:
+    """``(imported by the self-check, named to the bundler only)`` for a build on ``platform``.
+
+    Empty off a Mac: Windows and Linux open the default browser and carry no toolkit.
+    """
+    if platform != "darwin":
+        return [], []
+    return list(MAC_WINDOW_IMPORTS), list(MAC_WINDOW_HIDDEN)
+
+
+def missing_modules(names, find_spec=None) -> list[str]:
+    """The top-level packages of ``names`` that are not installed, for the build to refuse."""
+    if find_spec is None:
+        import importlib.util
+
+        find_spec = importlib.util.find_spec
+    tops = dict.fromkeys(n.split(".")[0] for n in names)
+    return [t for t in tops if find_spec(t) is None]
 
 
 def _window():

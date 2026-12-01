@@ -1,6 +1,7 @@
 """The in-bundle check of a one-folder build.  Runs inside the frozen program.
 
-    plume --selfcheck [--ci] [--expect-ffmpeg=0|1] [--expect-app] [--out=result.json]
+    plume --selfcheck [--ci] [--expect-ffmpeg=0|1] [--expect-app] [--expect-window]
+                      [--out=result.json]
 
 It opens no audio stream and makes no sound, and no child it starts is given the
 consent to open a device.  ``--ci`` adds the checks that ask the audio and MIDI
@@ -8,7 +9,9 @@ drivers what is there, which only lists them; without it those are skipped.  The
 take is a simulated one: ``plume make``, ``render`` and ``simlead``, each started
 the way the page starts a take.  ``--expect-app`` fails the run unless it is
 inside a macOS ``Plume.app``, so a check meant for the app cannot pass on the
-bare folder.
+bare folder.  ``--expect-window`` fails the run unless the Mac window toolkit
+(pywebview and its Cocoa backend) imports inside the bundle and ``plume app``
+would open its own window, not the browser.  It opens no window.
 
 Exit 0 when every check passes, 1 when one fails.  The JSON report goes to stdout,
 and to ``--out`` when given.
@@ -253,6 +256,50 @@ def app_bundle(expect: bool):
         raise RuntimeError("no notices in Contents/Resources")
     return {"app": app.name, "version": info.get("CFBundleShortVersionString"),
             "executable": info.get("CFBundleExecutable")}
+
+
+@check("macOS window toolkit: pywebview and its Cocoa backend")
+def window_toolkit(expect: bool):
+    """The window ``plume app`` opens on a Mac is in the bundle.  Opens no window.
+
+    The Cocoa backend is only found, not imported: importing it makes the Mac
+    application object, which is the window's to make.
+    """
+    import importlib.util
+
+    if sys.platform != "darwin":
+        if expect:
+            raise RuntimeError("the window toolkit is a Mac build's, and this is not a Mac")
+        return "skip: not macOS"
+    try:
+        import webview
+    except Exception as e:  # noqa: BLE001
+        if expect:
+            raise RuntimeError(f"pywebview does not import inside the bundle: {type(e).__name__}: {e}")
+        return f"skip: no window toolkit ({type(e).__name__})"
+    import plume_entry
+    from plume import appwindow
+
+    imports, hidden = plume_entry.window_modules("darwin")
+    for name in imports:
+        importlib.import_module(name)
+    unfound = [name for name in hidden if importlib.util.find_spec(name) is None]
+    if unfound:
+        raise RuntimeError(f"not in the bundle: {unfound}")
+    scripts = Path(webview.__file__).parent / "js"
+    if not (scripts / "api.js").is_file():
+        raise RuntimeError(f"pywebview's page scripts are not in the bundle: {scripts}")
+    if "OPEN_EXTERNAL_LINKS_IN_BROWSER" not in webview.settings:
+        raise RuntimeError("this pywebview has no OPEN_EXTERNAL_LINKS_IN_BROWSER setting")
+    saved = os.environ.pop(appwindow.WINDOW_ENV, None)
+    try:
+        chosen = appwindow.toolkit()
+    finally:
+        if saved is not None:
+            os.environ[appwindow.WINDOW_ENV] = saved
+    if chosen is not webview:
+        raise RuntimeError("plume app would open the browser, not its own window")
+    return {"imported": imports, "found": hidden}
 
 
 @check("child launch: the page's argv starts this program")
@@ -577,6 +624,7 @@ def run(argv: list[str]) -> int:
         return 2
     ci = "--ci" in argv
     expect_app = "--expect-app" in argv
+    expect_window = "--expect-window" in argv
     expect = None
     out = None
     for a in argv[1:]:
@@ -599,6 +647,7 @@ def run(argv: list[str]) -> int:
         _run_check(ffmpeg, expect)
         _run_check(bundled_notices)
         _run_check(app_bundle, expect_app)
+        _run_check(window_toolkit, expect_window)
         _run_check(child_launch)
         _run_check(child_command)
         _run_check(child_inputs, ci)

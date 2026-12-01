@@ -52,6 +52,21 @@ protobuf==7.36.2
 packaging==26.3
 typing-extensions==4.16.0
 
+# The Mac app's window (plume.appwindow), on macOS only: pywebview and what it
+# brings there.  These are the versions the `window` workflow installs on a green
+# run on main.  proxy-tools ships no wheel, only pure-Python source, so the
+# release build lets it alone build from source (--no-binary proxy-tools) and
+# packaging/check_wheels.py names it as the one exception.
+pywebview==6.2.1 ; sys_platform == "darwin"
+bottle==0.13.5 ; sys_platform == "darwin"
+proxy-tools==0.1.0 ; sys_platform == "darwin"
+pyobjc-core==13.1 ; sys_platform == "darwin"
+pyobjc-framework-Cocoa==13.1 ; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1 ; sys_platform == "darwin"
+pyobjc-framework-WebKit==13.1 ; sys_platform == "darwin"
+pyobjc-framework-Security==13.1 ; sys_platform == "darwin"
+pyobjc-framework-UniformTypeIdentifiers==13.1 ; sys_platform == "darwin"
+
 # What onnxruntime 1.23.2 brings with it, on an Intel Mac only.
 coloredlogs==15.0.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
 humanfriendly==10.0 ; sys_platform == "darwin" and platform_machine == "x86_64"

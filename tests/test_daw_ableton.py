@@ -890,3 +890,46 @@ def test_nothing_rig_specific_is_in_the_module():
     for word in ("system_profiler", "bluetooth", "zsh", "~/", "expanduser", "subprocess",
                  "pythonosc"):
         assert word not in src
+
+
+class TestOnlyLiveIsHeard:
+    """The reply port is open to every local program.  Only AbletonOSC's own address
+    counts: anything else sending there is dropped before it is read."""
+
+    def test_a_forged_error_from_another_sender_is_not_taken(self, live):
+        """Fails without the sender check: the forged error lands in ``errors``."""
+        fake = live()
+        with client_for(fake) as c:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(ableton.encode(ableton.ERROR_ADDRESS, "forged"),
+                         (LOOPBACK, fake.reply_port))
+            assert select.select([c._in], [], [], 2.0)[0], "the forged datagram never came"
+            assert c.ask("/live/song/get/is_playing") == [False]
+            assert c.errors == []
+
+    def test_a_forged_answer_mid_question_is_not_taken(self, live):
+        fake = live()
+        with client_for(fake) as c:
+            real = c._in
+            forged = ableton.encode("/live/song/get/is_playing", True)
+            honest = ableton.encode("/live/song/get/is_playing", False)
+
+            class Inbox:
+                """Hands out a forged answer first, then the real one."""
+                queue = [(forged, (LOOPBACK, fake.reply_port + 1)),
+                         (forged, ("127.0.0.2", fake.port)),
+                         (honest, (LOOPBACK, fake.port))]
+
+                def settimeout(self, _t):
+                    pass
+
+                def recvfrom(self, _n):
+                    if not self.queue:
+                        raise socket.timeout
+                    return self.queue.pop(0)
+
+            c._in = Inbox()
+            try:
+                assert [m for m in c._replies(1.0)] == [("/live/song/get/is_playing", [False])]
+            finally:
+                c._in = real

@@ -17,6 +17,10 @@ unpacked folder.
 
 ``dmg`` (macOS) makes ``<name>.dmg`` holding the app, a link to Applications for
 dragging it there, and the notices folder, with a ``.sha256`` file beside it.
+The mounted volume shows the Plume icon: the image is built read-write, mounted
+once to set the volume's custom-icon flag, then compressed.  The .dmg file
+itself keeps the plain disk-image icon, since a file icon lives in a resource
+fork that a browser download or a zip drops.
 ``verify`` checks any archive against its ``.sha256`` file and prints its path.
 """
 from __future__ import annotations
@@ -112,10 +116,14 @@ def verify(archive: Path) -> Path:
 
 
 VOLUME_NAME = "Plume"
+VOLUME_ICON = Path(__file__).resolve().parent / "icon" / "plume.icns"
+# Finder info for a folder: 32 bytes, flags at bytes 8-9; 0x0400 is "has a custom icon".
+CUSTOM_ICON_FINDER_INFO = "00" * 8 + "0400" + "00" * 22
 
 
-def stage_dmg(app: Path, notices: Path, staging: Path, copy=None) -> Path:
-    """Lay out what the disk image shows: the app, a link to Applications, the notices.
+def stage_dmg(app: Path, notices: Path, staging: Path, copy=None, icon: Path = VOLUME_ICON) -> Path:
+    """Lay out what the disk image shows: the app, a link to Applications, the
+    notices, and the volume icon as ``.VolumeIcon.icns`` (hidden by Finder).
 
     ``copy`` copies the app; the default keeps links as links and, on macOS, uses
     ``ditto``, which keeps everything a signature covers.
@@ -124,12 +132,15 @@ def stage_dmg(app: Path, notices: Path, staging: Path, copy=None) -> Path:
         raise FileNotFoundError(f"no app bundle at {app}")
     if not notices.is_dir():
         raise FileNotFoundError(f"no notices folder at {notices}")
+    if icon.read_bytes()[:4] != b"icns":
+        raise ValueError(f"{icon} is not an icns file")
     staging.mkdir(parents=True, exist_ok=False)
     if copy is None:
         copy = _ditto if sys.platform == "darwin" else _copytree
     copy(app, staging / app.name)
     shutil.copytree(notices, staging / "notices")
     (staging / "Applications").symlink_to("/Applications")
+    shutil.copyfile(icon, staging / ".VolumeIcon.icns")
     return staging
 
 
@@ -141,22 +152,51 @@ def _copytree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, symlinks=True)
 
 
-def dmg_command(staging: Path, dmg: Path, volume: str = VOLUME_NAME) -> list[str]:
-    """A compressed, read-only image of ``staging``.  hdiutil refuses to overwrite."""
-    return ["hdiutil", "create", "-volname", volume, "-srcfolder", str(staging),
-            "-fs", "HFS+", "-format", "UDZO", str(dmg)]
+def dmg_commands(staging: Path, rw: Path, mount: Path, dmg: Path,
+                 volume: str = VOLUME_NAME) -> dict[str, list[str]]:
+    """The hdiutil and xattr steps, in order.  hdiutil refuses to overwrite.
+
+    ``hdiutil create -srcfolder`` does not carry the staging folder's own Finder
+    info onto the volume root, so the custom-icon flag is set on the mounted
+    read-write image instead, with ``xattr``, which every Mac has.
+    """
+    return {
+        "create": ["hdiutil", "create", "-volname", volume, "-srcfolder", str(staging),
+                   "-fs", "HFS+", "-format", "UDRW", str(rw)],
+        "attach": ["hdiutil", "attach", str(rw), "-readwrite", "-nobrowse", "-noautoopen",
+                   "-mountpoint", str(mount)],
+        "icon": ["xattr", "-wx", "com.apple.FinderInfo", CUSTOM_ICON_FINDER_INFO, str(mount)],
+        "detach": ["hdiutil", "detach", str(mount)],
+        "convert": ["hdiutil", "convert", str(rw), "-format", "UDZO", "-o", str(dmg)],
+    }
 
 
-def pack_dmg(app: Path, notices: Path, name: str, out: Path, run=subprocess.run, copy=None) -> Path:
+def pack_dmg(app: Path, notices: Path, name: str, out: Path, run=subprocess.run, copy=None,
+             icon: Path = VOLUME_ICON) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     dmg = out / f"{name}.dmg"
     if dmg.exists():
         raise FileExistsError(f"{dmg} is already there")
-    with tempfile.TemporaryDirectory(prefix="plume-dmg-") as tmp:
-        staging = stage_dmg(app, notices, Path(tmp) / VOLUME_NAME, copy=copy)
-        done = run(dmg_command(staging, dmg), capture_output=True, text=True)
+
+    def step(cmd: list[str], what: str) -> None:
+        done = run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
-            raise OSError(f"hdiutil create failed: {done.stderr.strip()[-400:]}")
+            raise OSError(f"{what} failed: {done.stderr.strip()[-400:]}")
+
+    with tempfile.TemporaryDirectory(prefix="plume-dmg-") as tmp:
+        staging = stage_dmg(app, notices, Path(tmp) / VOLUME_NAME, copy=copy, icon=icon)
+        mount = Path(tmp) / "mount"
+        mount.mkdir()
+        cmds = dmg_commands(staging, Path(tmp) / "rw.dmg", mount, dmg)
+        step(cmds["create"], "hdiutil create")
+        step(cmds["attach"], "hdiutil attach")
+        try:
+            step(cmds["icon"], "setting the volume icon")
+        finally:
+            done = run(cmds["detach"], capture_output=True, text=True)
+            if done.returncode != 0:
+                run(cmds["detach"] + ["-force"], capture_output=True, text=True)
+        step(cmds["convert"], "hdiutil convert")
     write_checksum(dmg)
     return dmg
 

@@ -70,6 +70,9 @@ PAGE_SCRIPT = r"""
   };
   try {
     for (let i = 0; i < 300 && !key(); i++) await sleep(100);
+    /* Quit shows once the page has asked /api/session whether it is an app's page. */
+    const quit = () => document.getElementById('quit');
+    for (let i = 0; i < 100 && !(quit() && !quit().hidden); i++) await sleep(100);
     out.login = {
       path: location.pathname, query: location.search, hash_has_key: /k=/.test(location.hash),
       cookie_visible_to_script: /plume_/.test(document.cookie), page_key_length: key().length,

@@ -7,8 +7,8 @@ Opens a real window, so it is for a Mac CI runner or a person who asked for it. 
 take, a refused Start, no device list and a fake file manager.  No audio device is opened
 here and no take starts; the one sound is played muted, at volume zero.
 
-The window gets no ``js_api``: the page talks to its bridge over HTTP and nothing else.
-The checks are a script the page loads from its own server, for this check only, since
+There is no app bridge: the window gets no ``js_api``, so the page talks to Plume over HTTP
+and nothing else.  The checks are a script the page loads from its own server, for this check only, since
 the page's content policy refuses script from anywhere else.  They report back in the
 query of an ordinary request.  Then Plume is ended one of four ways, and it must close
 the way the page's Quit does, with the take asked to stop and nothing left behind:
@@ -151,7 +151,7 @@ def _judge(out: dict, folder: Path, revealed: list) -> None:
 
     checks["audio playback (muted)"] = {**audio, "pass": bool(audio) and all(plays(g) for g in audio.values())}
     bridge = out.get("bridge") or {}
-    checks["no JS bridge"] = {**bridge, "pass": bool(bridge) and not bridge.get("api_names")}
+    checks["no app bridge"] = {**bridge, "pass": bool(bridge) and not bridge.get("api_names")}
     seen = RESULT["requests"]
     posts = [r for r in seen if r["method"] == "POST"]
     gets = [r for r in seen if r["method"] == "GET"]

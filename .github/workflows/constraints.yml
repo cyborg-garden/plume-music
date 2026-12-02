@@ -79,6 +79,10 @@ jobs:
         run: |
           "$VENV_PY" -m pip install --upgrade pip
           "$VENV_PY" -m pip install --only-binary :all: -c packaging/constraints.txt numpy scipy soundfile sounddevice mido python-rtmidi onnxruntime "imageio-ffmpeg>=0.6.0,<0.7"
+          # The Mac app's window.  proxy-tools ships no wheel, so it alone builds from source.
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            "$VENV_PY" -m pip install --only-binary :all: --no-binary proxy-tools -c packaging/constraints.txt pywebview
+          fi
           "$VENV_PY" -m pip install --no-deps -e .
       - name: Pins and installed packages agree
         run: |

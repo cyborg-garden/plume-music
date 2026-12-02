@@ -37,6 +37,7 @@ class _Event:
 class _Events:
     def __init__(self):
         self.closing = _Event()
+        self.loaded = _Event()
 
 
 class FakeWindow:
@@ -49,6 +50,9 @@ class FakeWindow:
 
     def load_url(self, url):
         self.loaded.append(url)
+
+    def get_current_url(self):
+        return self.loaded[-1] if self.loaded else None
 
     def destroy(self):
         self.closed_by = self.closed_by or "plume"
@@ -71,6 +75,7 @@ class FakeToolkit:
         self.windows: list[FakeWindow] = []
         self.started = None
         self.main_thread = None
+        self.settings = {"OPEN_EXTERNAL_LINKS_IN_BROWSER": None}
 
     def create_window(self, title, url=None, **kwargs):
         assert url is None, "the window opens on its own skeleton first"
@@ -263,6 +268,81 @@ def test_a_fresh_link_goes_to_the_window_not_a_browser(library, state, no_browse
     _run(library, toolkit)
     assert seen["reopen"] == 200 and len(seen["loaded"]) == 2
     assert seen["loaded"][0] != seen["loaded"][1]
+
+
+# ------------------------------------------------------------------ held to its own origin
+
+def test_links_that_open_a_new_window_go_to_the_browser_by_plumes_own_word(library, state, no_browser):  # noqa: F811
+    toolkit = FakeToolkit(lambda window: (_page_link(window), window.person_closes()))
+    _run(library, toolkit)
+    assert toolkit.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is True
+    assert appwindow.EXTERNAL_LINKS_IN_BROWSER is True
+
+
+def test_a_window_that_leaves_its_origin_goes_back_to_plume(library, state, no_browser):  # noqa: F811
+    seen = {}
+
+    def person(window):
+        first = _page_link(window)
+        origin = first.split("/auth?", 1)[0]
+        # A page of Plume's own: left where it is.
+        window.load_url(origin + "/#takes")
+        window.events.loaded.fire()
+        seen["own"] = list(window.loaded)
+        # Somewhere else: sent back with a fresh link of its own.
+        window.load_url("https://example.com/")
+        window.events.loaded.fire()
+        seen["away"] = list(window.loaded)
+        seen["origin"] = origin
+        window.person_closes()
+
+    toolkit = FakeToolkit(person)
+    _run(library, toolkit)
+    assert len(seen["own"]) == 2
+    first, _, away, back = seen["away"]
+    assert away == "https://example.com/"
+    assert back.startswith(seen["origin"] + "/auth?token=") and back != first
+
+
+def test_the_skeleton_is_left_alone_before_the_app_is_up():
+    shell = appwindow.Window(FakeToolkit(), wake=lambda: None)
+    shell.window = FakeWindow("Plume", {})
+    shell.window.load_url("https://example.com/")
+    assert shell._loaded() is False      # noqa: SLF001 - no app yet: nothing to go back to
+
+
+def test_a_load_before_the_page_is_sent_mints_no_second_link():
+    shell = appwindow.Window(FakeToolkit(), wake=lambda: None)
+    shell.window = FakeWindow("Plume", {})
+    minted = []
+    server = type("Server", (), {"origin": "http://127.0.0.1:5555",
+                                 "first_url": lambda self: minted.append(1) or "x"})()
+    shell.app = type("App", (), {"server": server, "quitting": False})()
+    shell.window.load_url("file:///skeleton")
+    assert shell._loaded() is False and minted == []    # noqa: SLF001
+
+
+AT = "@"  # built at run time so the strings never look like a login in a link
+
+
+@pytest.mark.parametrize("url, ok", [
+    ("http://127.0.0.1:5555/", True),
+    ("http://127.0.0.1:5555/auth?token=x", True),
+    ("http://127.0.0.1:5555", True),
+    ("http://127.0.0.1:5556/", False),
+    ("https://127.0.0.1:5555/", False),
+    ("http://localhost:5555/", False),
+    ("http://127.0.0.1.example.com:5555/", False),
+    ("http://127.0.0.1:5555" + AT + "example.com/", False),
+    ("http://user" + AT + "127.0.0.1:5555/", False),
+    ("http://127.0.0.1:notaport/", False),
+    ("file:///etc/hosts", False),
+    ("about:blank", False),
+    ("", False),
+    (None, False),
+])
+def test_only_the_bridges_own_origin_counts(url, ok):
+    assert appwindow.on_origin(url, "http://127.0.0.1:5555") is ok
 
 
 # ------------------------------------------------------------------ which shell

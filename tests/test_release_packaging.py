@@ -196,6 +196,10 @@ def test_the_launcher_starts_the_console_program_with_no_window_and_waits(entry,
     assert argv[1:] == ["--selfcheck-hidden-stop", "x"]
     assert kw["creationflags"] == entry.CREATE_NO_WINDOW == 0x08000000
     assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+    # The console program is told who to quit after, and keeps the rest of the environment.
+    assert kw["env"][entry.LAUNCHER_ENV] == str(os.getpid())
+    assert {k: v for k, v in kw["env"].items() if k != entry.LAUNCHER_ENV} == {
+        k: v for k, v in os.environ.items() if k != entry.LAUNCHER_ENV}
 
 
 def test_the_launcher_hands_every_argument_on_and_runs_nothing_itself(entry, monkeypatch):
@@ -566,3 +570,127 @@ def test_every_program_carries_the_plume_icon():
     assert 'icon=str(ICON_DIR / "plume.ico")' in text
     assert (icons / "plume.icns").read_bytes()[:4] == b"icns"
     assert (icons / "plume.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+
+# ------------------------------------------------------------------ the Mac window in the build
+
+def _spec_head() -> str:
+    """plume.spec up to the notices: its checks of what is installed, and the module list."""
+    text = SPEC.read_text(encoding="utf-8")
+    return text[: text.index("\nNOTICES = ")]
+
+
+def _run_spec_head(monkeypatch, tmp_path, platform, absent=()):
+    """Run the head of the spec as PyInstaller would, with ``absent`` not installed."""
+    import importlib.util as iu
+    import types
+
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_submodules = lambda name: [name]
+    for name in ("PyInstaller", "PyInstaller.utils"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils.hooks", hooks)
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    present = types.SimpleNamespace()
+    monkeypatch.setattr(iu, "find_spec", lambda name, *a: None if name in absent else present)
+    scope = {"SPECPATH": str(PACKAGING), "workpath": str(tmp_path), "__file__": str(SPEC)}
+    exec(compile(_spec_head(), str(SPEC), "exec"), scope)  # noqa: S102 - the repo's own spec
+    return scope
+
+
+def test_a_mac_build_without_pywebview_is_refused(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="webview"):
+        _run_spec_head(monkeypatch, tmp_path, "darwin", absent={"webview"})
+    with pytest.raises(SystemExit, match="proxy_tools"):
+        _run_spec_head(monkeypatch, tmp_path, "darwin", absent={"proxy_tools"})
+    with pytest.raises(SystemExit, match="UniformTypeIdentifiers"):
+        _run_spec_head(monkeypatch, tmp_path, "darwin", absent={"UniformTypeIdentifiers"})
+
+
+def test_a_mac_build_names_the_toolkit_and_its_cocoa_backend(monkeypatch, tmp_path):
+    scope = _run_spec_head(monkeypatch, tmp_path, "darwin")
+    assert "webview" in scope["window_imports"]
+    assert "webview.platforms.cocoa" in scope["window_hidden"]
+    listed = (tmp_path / "selfcheck_modules.txt").read_text(encoding="utf-8").split()
+    assert "webview" in listed and "PyObjCTools.AppHelper" in listed
+    # Found, never imported, by the check: importing it makes the Mac application object.
+    assert "webview.platforms.cocoa" not in listed
+    hidden = re.search(r"hiddenimports=\[([^\]]*)\]", SPEC.read_text(encoding="utf-8")).group(1)
+    assert "*window_imports" in hidden and "*window_hidden" in hidden
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_windows_and_linux_builds_carry_no_window_toolkit(monkeypatch, tmp_path, platform):
+    scope = _run_spec_head(monkeypatch, tmp_path, platform, absent={"webview", "AppKit"})
+    assert scope["window_imports"] == [] and scope["window_hidden"] == []
+    listed = (tmp_path / "selfcheck_modules.txt").read_text(encoding="utf-8").split()
+    assert "webview" not in listed
+
+
+def test_missing_modules_names_each_top_level_package_once(entry):
+    absent = {"webview", "PyObjCTools"}
+    found = entry.missing_modules(["webview", "webview.platforms.cocoa", "PyObjCTools.AppHelper",
+                                   "numpy"], find_spec=lambda n: None if n in absent else object())
+    assert found == ["webview", "PyObjCTools"]
+
+
+def _pins() -> dict[str, str]:
+    """``name -> the line`` for every pin in constraints.txt."""
+    out = {}
+    for line in (PACKAGING / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#")[0].strip()
+        if line:
+            out.setdefault(line.split("==")[0].lower(), []).append(line)
+    return out
+
+
+def test_the_window_toolkit_is_pinned_exactly_for_macs_only():
+    pins = _pins()
+    for name in ("pywebview", "proxy-tools", "bottle", "pyobjc-core", "pyobjc-framework-webkit",
+                 "pyobjc-framework-cocoa"):
+        (line,) = pins[name]
+        assert re.fullmatch(rf'{name}==[0-9.]+ ; sys_platform == "darwin"', line, re.I), line
+    (line,) = pins["pywebview"]
+    version = line.split("==")[1].split()[0]
+    window = (ROOT / ".github" / "workflows" / "window.yml").read_text(encoding="utf-8")
+    assert f'"pywebview=={version}"' in window
+
+
+def test_the_mac_build_installs_the_window_toolkit_with_only_proxy_tools_from_source():
+    build = _jobs(WORKFLOW.read_text(encoding="utf-8"))["build"]
+    step = build.split("- name: Window toolkit (macOS)", 1)[1].split("- name:", 1)[0]
+    assert "if: runner.os == 'macOS'" in step
+    assert "--only-binary :all:" in step and "-c packaging/constraints.txt" in step
+    assert re.findall(r"--no-binary (\S+)", step) == ["proxy-tools"]
+    assert "pywebview" in step
+    assert build.index("Window toolkit (macOS)") < build.index("- name: Build")
+    # Nothing else learns to build from source.
+    assert build.count("--no-binary") == 1
+
+
+def test_the_release_check_wants_the_window_inside_the_mac_app_only():
+    build = _jobs(WORKFLOW.read_text(encoding="utf-8"))["build"]
+    check = build.split("Self-check inside the unpacked archive", 1)[1].split("- name:", 1)[0]
+    mac = check.split('if [ "$RUNNER_OS" = "macOS" ]; then', 1)[1].split("else", 1)[0]
+    assert "--expect-window" in mac
+    assert check.count("--expect-window") == 1
+
+
+def test_the_selfcheck_window_check_fails_without_the_toolkit_only_when_asked(monkeypatch):
+    selfcheck = _load("plume_selfcheck")
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert selfcheck.window_toolkit(False).startswith("skip")
+    with pytest.raises(RuntimeError, match="not a Mac"):
+        selfcheck.window_toolkit(True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "webview", None)    # the import fails
+    assert selfcheck.window_toolkit(False).startswith("skip")
+    with pytest.raises(RuntimeError, match="pywebview does not import"):
+        selfcheck.window_toolkit(True)
+
+
+def test_the_selfcheck_runs_the_window_check():
+    text = (PACKAGING / "plume_selfcheck.py").read_text(encoding="utf-8")
+    assert "_run_check(window_toolkit, expect_window)" in text
+    assert '"--expect-window" in argv' in text

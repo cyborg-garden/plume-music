@@ -13,6 +13,10 @@ holds the main thread; everywhere else it opens in the default browser.
   stale ``app.json``, the records of live sessions whose process has gone, and any take
   still playing for a bridge that died.  Each take a bridge starts is written down with
   that bridge's pid (:data:`plume.guitake.TAKES_RUNNING`), so the take can be found.
+- On Windows, ``Plume.exe`` runs this in a console with no window and names itself in
+  :data:`LAUNCHER_ENV`.  Once that process is gone, ended or crashed, the app quits the
+  way Quit does.  A link no browser took is shown in a message box there, since that
+  console's output goes nowhere.
 
 Opens no audio device, and starts nothing until a person clicks Start.
 """
@@ -29,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import appwindow, gui, guitake, oscompat
+from . import appwindow, gui, guitake, oscompat, parentwatch
 
 APP_STATE = "app.json"
 #: How long a second launch waits for the first to answer before it calls it stale.
@@ -38,6 +42,9 @@ FIND_WAIT_S = 15.0
 #: one may be a bridge that is writing it right now.
 UNREADABLE_STALE_S = 60.0
 _POLL_S = 0.1
+#: The pid of the program that started this one with no window of its own: ``Plume.exe``
+#: on Windows (packaging/plume_entry.py).  The app quits once it is gone.
+LAUNCHER_ENV = "PLUME_LAUNCHER_PID"
 
 
 class AppError(gui.GuiError):
@@ -347,6 +354,100 @@ def reap_stale(*, unreadable_age: float = UNREADABLE_STALE_S) -> list[str]:
     return removed
 
 
+# ------------------------------------------------------------------ the launcher
+
+def launcher_pid() -> int | None:
+    """The launcher named in :data:`LAUNCHER_ENV`, or None.  Read once and removed.
+
+    Removed, so a take or any other process the app starts never watches it.
+    """
+    mark = os.environ.pop(LAUNCHER_ENV, None)
+    if mark is None:
+        return None
+    return parentwatch.watched_parent(mark)
+
+
+class _QuitOnceAimed:
+    """The launcher watch's call: quits whatever it is aimed at, now or once it is aimed.
+
+    The watch starts before the app does, so a launcher that ends during startup is seen.
+    A launcher gone before there is anything to quit quits it the moment it is aimed.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._target = None
+        self.fired = False
+
+    def __call__(self) -> None:
+        with self._lock:
+            self.fired = True
+            target = self._target
+        if target is not None:
+            target()
+
+    def aim(self, target) -> None:
+        with self._lock:
+            self._target = target
+            fired = self.fired
+        if fired:
+            target()
+
+
+def _watch_launcher(pid: int | None, quit_, watcher=None):
+    """A running watch that calls ``quit_`` once ``pid`` is gone, or None for no launcher."""
+    if pid is None:
+        return None
+    watcher = parentwatch.ParentWatch if watcher is None else watcher
+    return watcher(pid, quit_).start()
+
+
+def _show_line(line: str, *, wait: bool = False) -> None:
+    """A line for someone with no console: a message box on Windows, else the app's log.
+
+    The box runs on a thread of its own, so the app keeps serving while it is open.  Its
+    text can be copied with Ctrl+C.  ``wait`` holds the caller until the box is closed,
+    for a process about to exit: its exit would take a box still open with it.
+    """
+    try:
+        import ctypes  # noqa: PLC0415
+
+        box = ctypes.windll.user32.MessageBoxW
+    except (ImportError, AttributeError, OSError):
+        _log_line(line)
+        return
+
+    def show():
+        try:
+            box(None, line, "Plume", 0x40 | 0x40000)   # MB_ICONINFORMATION | MB_TOPMOST
+        except Exception:  # noqa: BLE001
+            _log_line(line)
+
+    thread = threading.Thread(target=show, name="plume-app-link", daemon=True)
+    thread.start()
+    if wait:
+        thread.join()
+
+
+def app_log_path() -> Path:
+    return gui.state_path().with_name("app.log")
+
+
+def _log_line(line: str) -> None:
+    """Add a line to ``app.log`` beside the bridge's state, readable by this user only."""
+    path = app_log_path()
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = oscompat.open_private(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            oscompat.fchmod_private(fd, 0o600)
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------------------ the app
 
 class App:
@@ -426,7 +527,8 @@ def _catch_quit_signals(quit_) -> dict:
     return previous
 
 
-def run(*, takes=None, opener=None, wait=None, write=None, window=None, **server_options) -> dict:
+def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher=None,
+        watcher=None, **server_options) -> dict:
     """Open Plume, or the Plume already open, and return once it has closed.
 
     ``window`` is the window toolkit: None picks one (:func:`plume.appwindow.toolkit`, a
@@ -434,19 +536,41 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, **server
     wait for Quit in the browser, for tests: it is called with the running app.  ``write``
     gets the one-time link when no browser opened this app's page.  For a Plume already
     open, a link no browser took is in the result as ``link``.
+
+    ``launcher`` is the pid to quit after, read from :data:`LAUNCHER_ENV` when None;
+    ``watcher`` replaces :class:`plume.parentwatch.ParentWatch`, for tests.  With a
+    launcher, a link no browser took goes to :func:`_show_line`: the launcher's console
+    shows nothing.
     """
-    write = (lambda line: print(line, flush=True)) if write is None else write
+    launcher = launcher_pid() if launcher is None else launcher
+    hidden = launcher is not None
+    # Watched from here, before anything starts: a launcher gone during startup is seen,
+    # and on Windows its handle is taken while the pid can still name only it.
+    on_gone = _QuitOnceAimed()
+    watch = _watch_launcher(launcher, on_gone, watcher)
+    shown = write is None and hidden
+    if write is None:
+        write = _show_line if hidden else (lambda line: print(line, flush=True))
     opener_ = gui.open_in_browser if opener is None else opener
     reap_stale()
     path = app_state_path()
     url = claim_or_find(path)
     if url is not None:
+        if watch is not None:
+            watch.stop()
         try:
             opened = bool(opener_(url))
         except Exception:  # noqa: BLE001
             opened = False
-        return {"already_open": True, "opened": True} if opened else {
-            "already_open": True, "opened": False, "link": url}
+        if opened:
+            return {"already_open": True, "opened": True}
+        if hidden:
+            line = f"Plume is already open. Open this link in your browser: {url}"
+            if shown:
+                _show_line(line, wait=True)      # this process ends next: keep the box up
+            else:
+                write(line)
+        return {"already_open": True, "opened": False, "link": url}
     if window is None:
         try:
             window = appwindow.toolkit()
@@ -466,10 +590,12 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, **server
 
             # Set here, on the main thread; the window wakes it so they run.
             previous = _catch_quit_signals(shell.quit)
+            on_gone.aim(shell.quit)
             shell.run(start_app)
         else:
             app = App(takes=takes, opener=opener_, **server_options).start()
             _say_port(path, app.server.port)
+            on_gone.aim(app.quit)
             link = app.open_page()
             if link is not None:
                 write(f"Open this link in your browser: {link}")
@@ -481,6 +607,8 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, **server
     except KeyboardInterrupt:
         pass
     finally:
+        if watch is not None:
+            watch.stop()
         try:
             if app is not None:
                 try:

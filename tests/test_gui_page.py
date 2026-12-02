@@ -2684,8 +2684,10 @@ def test_the_guide_sits_next_to_settings_and_opens_on_its_first_page(tmp_path, d
     assert out["screen"] == "guide" and out["hash"] == "#/guide"
     assert out["title"] == "Getting started" and out["current"] == ["Getting started"]
     assert out["tabs"] == ["Getting started", "Playing with plume", "Settings and sound",
-                           "From a terminal or a coding agent", "Troubleshooting"]
+                           "Commands and coding agents", "Troubleshooting"]
     assert out["next"] == "Next: Playing with plume"
+    # A page title is a place in the app, so none of them sends the player to a terminal.
+    assert not [t for t in out["tabs"] if "terminal" in t.lower()]
 
 
 def test_the_guide_asks_for_no_takes_and_starts_nothing(tmp_path, docs):
@@ -2712,7 +2714,7 @@ def test_a_link_inside_a_page_moves_to_that_page_and_back_comes_back(tmp_path, d
 
 def test_a_reload_of_a_guide_page_stays_on_it(tmp_path, docs):
     out = run_page(tmp_path, docs, f"return {GUIDE};", address="#/guide/terminal", stored=KEY)
-    assert out["screen"] == "guide" and out["title"] == "From a terminal or a coding agent"
+    assert out["screen"] == "guide" and out["title"] == "Commands and coding agents"
     assert out["next"] == "Next: Troubleshooting"
 
 
@@ -2733,7 +2735,7 @@ def test_the_coding_agent_connector_keeps_a_way_to_the_guide_page(tmp_path, docs
         $('nav-settings').click(); await page.settle();
         $('agent-guide').click(); await page.settle();
         return {GUIDE};""")
-    assert out["hash"] == "#/guide/terminal" and out["title"] == "From a terminal or a coding agent"
+    assert out["hash"] == "#/guide/terminal" and out["title"] == "Commands and coding agents"
 
 
 def test_the_guide_can_be_read_during_a_take_and_leaves_it_running(tmp_path, docs):
@@ -3553,7 +3555,7 @@ def test_the_daw_row_asks_which_daw_before_any_steps(tmp_path, docs):
 
 
 @pytest.mark.parametrize("daw,first_word,says,untried", [
-    ("ableton", "Turn on Band plays through a DAW", "Link, Tempo & MIDI", "Not yet tried with a real copy of Live."),
+    ("ableton", "Install AbletonOSC", "Control Surface", "Not yet tried with a real copy of Live."),
     ("logic", "Make a project with eight software instrument tracks", "MIDI In Channel", "Not yet tried in Logic."),
     ("other", "Turn on Band plays through a DAW", "the MIDI input called plume", "Not yet tried in a real DAW.")])
 def test_picking_a_daw_gives_its_own_numbered_steps(tmp_path, docs, daw, first_word, says, untried):
@@ -3576,6 +3578,23 @@ def test_picking_a_daw_gives_its_own_numbered_steps(tmp_path, docs, daw, first_w
 
 
 def test_the_ableton_steps_say_only_what_the_docs_say():
+    root = Path(__file__).resolve().parents[1]
+    design = " ".join((root / "docs" / "design" / "daw.md").read_text().split())
+    for words in ("choose it in Live's settings, under Link, Tempo & MIDI, as a Control Surface",
+                  "`check` only reads", "Plume finds a track by its exact name", "plume ableton check",
+                  "Start the take with `--midi-out`", "Run `plume ableton start`. Live starts recording.",
+                  "End the take. Run `plume ableton stop`.", "`start` waits for the port",
+                  "a person at the terminal, or `PLUME_ALLOW_AUDIO=1`", "`stop` stops the transport and turns record off"):
+        assert words in design, words
+    for name in ("Plume Drums", "Plume Bass", "Plume Keys", "Plume Lead", "Plume Arp", "Plume Shimmer", "Plume Sub",
+                 "Plume Other"):
+        assert f"`{name}`" in design
+    from plume.daw import ableton
+    assert ableton.UPSTREAM_URL == "https://github.com/ideoforms/AbletonOSC"
+    source = " ".join(Path(ableton.__file__).read_text().split())
+    assert "turn Track on for that input" in source and "and start Live again" in source
+    assert {"Plume Drums", "Plume Bass", "Plume Keys", "Plume Lead", "Plume Arp", "Plume Shimmer", "Plume Sub",
+            "Plume Other"} == set(_js_list("ABLETON_TRACKS"))
     playing = (Path(__file__).resolve().parents[1] / "docs" / "PLAYING.md").read_text()
     recipe = " ".join(playing[playing.index("**In Ableton Live 12**"):playing.index("**Timing.**")].split())
     for words in ("Link, Tempo & MIDI", "Track on", "Leave Sync and Remote off", "MIDI From", "Monitor to In",
@@ -3584,6 +3603,8 @@ def test_the_ableton_steps_say_only_what_the_docs_say():
     logic = " ".join((Path(__file__).resolve().parents[1] / "docs" / "daw" / "logic.md").read_text().split())
     for words in ("MIDI In Channel", "MIDI In Port", "leave it on All", "Track > Configure Track Header > Record Enable",
                   "Record-enable all eight tracks", "File > Save as Template", "start plume first, then open the project",
+                  "File > Project Settings > Recording", "splits incoming MIDI by channel across record-enabled tracks",
+                  "If Logic does not see the `plume` port",
                   "Status: untested in Logic"):
         assert words in logic
 
@@ -3657,7 +3678,7 @@ LIVE_DAW = """{ shown: !$('live-daw').hidden, title: $('live-daw-title').textCon
   details: !$('live-details').hidden }"""
 
 
-@pytest.mark.parametrize("daw,start,count", [("ableton", "2", 4), ("other", "2", 4), ("logic", "1", 1)])
+@pytest.mark.parametrize("daw,start,count", [("ableton", "4", 2), ("other", "2", 4), ("logic", "1", 2)])
 def test_the_take_screen_keeps_the_daw_steps_settings_cannot_show(tmp_path, docs, daw, start, count):
     _midi(docs, "out")
     out = run_page(tmp_path, docs, f"""
@@ -3671,9 +3692,10 @@ def test_the_take_screen_keeps_the_daw_steps_settings_cannot_show(tmp_path, docs
     assert out["screen"] == "live" and live["shown"] and live["details"]
     assert live["start"] == start and len(live["steps"]) == count
     if daw != "logic":
-        assert live["steps"] == out["steps"][1:], "the steps after Start, numbered as in Settings"
+        assert live["steps"] == out["steps"][int(start) - 1:], "the steps after Start, numbered as in Settings"
     else:
-        assert live["steps"] == ["When you finish, press Stop here, then press stop in Logic."]
+        assert live["steps"][-1] == "When you finish, press Stop here, then press stop in Logic."
+        assert live["steps"][0].startswith("If Logic does not see plume, open the project now")
 
 
 @pytest.mark.parametrize("midi,daw", [("off", "ableton"), ("out", None)])
@@ -3694,7 +3716,8 @@ def test_a_take_opened_straight_away_still_finds_its_daw_steps(tmp_path, docs):
         await page.settle();
         return {{ screen: page.screen(), ...{LIVE_DAW} }};""", address="#/live", live=PLAYING, stored=KEY,
         local={"plume-daw": "ableton"})
-    assert out["screen"] == "live" and out["shown"] and out["start"] == "2" and len(out["steps"]) == 4
+    assert out["screen"] == "live" and out["shown"] and out["start"] == "4" and len(out["steps"]) == 2
+    assert "plume ableton start" in out["steps"][0] and "plume ableton stop" in out["steps"][1]
 
 
 AGENT = """{ message: $('agent-message').textContent, asks: $('agent-asks').children.map((c) => c.textContent),
@@ -3743,6 +3766,20 @@ def test_the_coding_agent_row_has_a_message_to_paste_and_what_to_ask_next(tmp_pa
     assert "End the tune only when I ask" in message and "wrap it up" in message
     assert any("wrap it up" in ask for ask in out["asks"])
     assert "never end one" not in message
+    # Ending the take, and naming one of several, as docs/agents.md says, with commands plume has.
+    assert "- End the take: `plume stop`, only when I ask you to stop it." in message
+    assert "Stop: `plume stop`. Only when the person asks." in agents
+    assert "`--socket <socket>`" in message and "`plume stop --pid <pid>`" in message
+    assert "pass `--socket` with the one you mean" in agents and "plume stop --pid 4212" in agents
+    # Live's record steps run through the agent; start moves Live's transport, so it waits to be asked.
+    assert "`plume ableton check` only reads" in message and "`plume ableton start` makes Live record" in message
+    assert "PLUME_ALLOW_AUDIO=1 for that one run, so run it only when I ask" in message
+    # Each command the message names parses as plume's own parser reads it. Parsing runs nothing.
+    from plume import cli
+    parser = cli._build_parser()
+    for argv in (["stop"], ["stop", "--pid", "4212"], ["cue", "busier", "--socket", "x.sock", "--json"],
+                 ["sessions", "--json"], ["ableton", "check"], ["ableton", "start"], ["ableton", "stop"]):
+        parser.parse_args(argv)
 
 
 def test_a_copy_the_browser_refuses_says_how_to_copy_by_hand(tmp_path, docs):
@@ -3767,6 +3804,37 @@ def test_home_has_one_quiet_way_to_connectors(tmp_path, docs):
         return { there, back: page.screen(), posts: page.calls.filter((c) => c.method === 'POST').length };""")
     assert out["there"] == {"screen": "settings", "hash": "#/settings/connectors", "scrolled": 1}
     assert out["back"] == "home" and out["posts"] == 0
+
+
+@pytest.mark.parametrize("how", ["link", "reload", "back"])
+def test_going_to_connectors_moves_keyboard_focus_there(tmp_path, docs, how):
+    go = {"link": "$('home-connectors').click(); await page.settle();",
+          "reload": "",
+          "back": """$('home-connectors').click(); await page.settle();
+                     $('nav-takes').click(); await page.settle();
+                     page.history.go(-1); await page.settle();"""}[how]
+    out = run_page(tmp_path, docs, f"""
+        {go}
+        return {{ screen: page.screen(), hash: page.location.hash, focus: page.activeElement.id }};""",
+        **({"address": "#/settings/connectors", "stored": KEY} if how == "reload" else {}))
+    assert out == {"screen": "settings", "hash": "#/settings/connectors", "focus": "connectors"}
+
+
+def test_plain_settings_keeps_focus_on_the_screen(tmp_path, docs):
+    out = run_page(tmp_path, docs, """
+        $('nav-settings').click(); await page.settle();
+        return page.activeElement.id;""")
+    assert out == "settings"
+
+
+def test_the_message_toggle_wears_the_same_plus_and_minus_as_the_rows():
+    css = (STATIC / "plume.css").read_text()
+    for rule in (".connector > summary, #agent-show > summary { cursor: pointer;",
+                 ".connector > summary::-webkit-details-marker, #agent-show > summary::-webkit-details-marker { display: none; }",
+                 '.connector > summary::before, #agent-show > summary::before { content: "+";',
+                 '.connector[open] > summary::before, #agent-show[open] > summary::before { content: "\\2212"; }'):
+        assert rule in css, rule
+    assert "list-style: none" in css[css.index(".connector > summary, #agent-show > summary {"):]
 
 
 def test_a_reload_of_connectors_stays_on_them(tmp_path, docs):
@@ -3808,6 +3876,18 @@ def test_the_page_wears_plumes_stone_as_its_icon_and_beside_its_name():
     mark = mark[:mark.index("</button>")]
     # Drawn in the words' colour, so it reads by day and by night, with the sun as a token of both.
     assert 'stroke="currentColor"' in mark and 'aria-hidden="true"' in mark and mark.endswith("plume")
+    # Filled, in four faces of the icon's stone, each a shade of that colour, so at 21px it reads
+    # as a carved stone and not as an outline with a lid.
+    assert 'fill="currentColor"' in mark and 'fill="none"' not in mark
+    faces = re.findall(r'<polygon(?: opacity="([.0-9]+)")? points="([^"]+)"', mark)
+    assert [points for _, points in faces] == ["372,372 440,300 598,326 662,420 536,446 404,428",
+                                               "372,372 404,428 436,780 336,780",
+                                               "404,428 536,446 566,780 436,780",
+                                               "536,446 662,420 692,780 566,780"]
+    shades = [float(o or 1) for o, _ in faces]
+    assert len(set(shades)) == 4 and min(shades) >= 0.4, "each face its own shade, none too faint to see"
+    for point in "372,372 440,300 598,326 662,420 692,780 336,780".split():
+        assert point in icon, "the faces are the icon's own corners"
     css = (STATIC / "plume.css").read_text()
     assert css.count("--sun:") == 2 and "#mark .sun { fill: var(--sun); }" in css
 

@@ -64,7 +64,7 @@ about 2 ms; the others add no delay. A buzzing cable is still muted.
 
 To change it while a take is playing, type `plume cue "sound dreamy"` in a terminal, or
 `plume cue "sound off"` and so on. It needs Hear me on in that take, and it changes at
-once. The page has no button for this. See [From a terminal](#/guide/terminal).
+once. The page has no button for this. See [Commands and coding agents](#/guide/terminal).
 
 ## Set up again
 

@@ -66,7 +66,7 @@ room mic, once the band is in, most of that is hidden, because plume cannot tell
 notes from its own. It would rather show nothing than guess.
 
 There are many more cues, typed from a terminal. See
-[From a terminal or a coding agent](#/guide/terminal).
+[Commands and coding agents](#/guide/terminal).
 
 ## If you stop
 

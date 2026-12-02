@@ -9,6 +9,10 @@ holds the main thread; everywhere else it opens in the default browser.
 - One app at a time.  A second ``plume app`` finds the first and opens a fresh tab of its
   page instead of starting another bridge.  ``app.json`` beside the bridge's state file
   says which process holds that place, and is created with ``O_EXCL`` so only one can.
+- An update installed while Plume is open: the next launch finds the copy from before
+  (``app.json`` names its executable and version) and closes it the way Quit does, then
+  starts fresh.  A take playing there is never cut short: the launch opens that copy's
+  page and asks her to finish or stop the take first.  A run from source skips this.
 - Each launch first clears what bridges that died left behind: their state files, a
   stale ``app.json``, the records of live sessions whose process has gone, and any take
   still playing for a bridge that died.  Each take a bridge starts is written down with
@@ -23,6 +27,7 @@ Opens no audio device, and starts nothing until a person clicks Start.
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import os
 import secrets
@@ -32,8 +37,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from . import appwindow, gui, guitake, oscompat, parentwatch
+from . import __version__, appwindow, gui, guitake, oscompat, parentwatch
 
 APP_STATE = "app.json"
 #: How long a second launch waits for the first to answer before it calls it stale.
@@ -45,10 +51,30 @@ _POLL_S = 0.1
 #: The pid of the program that started this one with no window of its own: ``Plume.exe``
 #: on Windows (packaging/plume_entry.py).  The app quits once it is gone.
 LAUNCHER_ENV = "PLUME_LAUNCHER_PID"
+#: How long a launch waits for a copy from before an update to close once asked.
+QUIT_WAIT_S = 15.0
+UPDATED_WHILE_PLAYING = ("Plume was updated while a take is playing. "
+                         "Finish or stop that take, then open Plume again.")
+UPDATED_WILL_NOT_CLOSE = ("Plume was updated, but the copy open from before will not close. "
+                          "Quit it, then open Plume again.")
 
 
 class AppError(gui.GuiError):
     """Plume could not open, said in words for someone who opened an app."""
+
+
+class UpdatedWhilePlaying(AppError):
+    """The copy from before an update is playing a take.  ``link`` is a way to its page."""
+
+    def __init__(self, link: str):
+        super().__init__(UPDATED_WHILE_PLAYING)
+        self.link = link
+
+
+def launch_marks() -> dict:
+    """What ``app.json`` says of this launch, so a later one can tell it is out of date."""
+    exe = gui.frozen_executable()
+    return {"version": __version__, "exe": exe, "exe_id": gui.executable_identity(exe)}
 
 
 def app_state_path() -> Path:
@@ -57,8 +83,8 @@ def app_state_path() -> Path:
 
 # ------------------------------------------------------------------ one at a time
 
-def _read_holder(path: Path) -> tuple[int, int] | None:
-    """``(pid, port)`` from ``app.json``.  The port is 0 while that app is starting."""
+def _read_doc(path: Path) -> dict | None:
+    """All of ``app.json``, or None if it is not one."""
     try:
         fd = oscompat.open_private(path, oscompat.read_flags())
     except OSError:
@@ -71,12 +97,18 @@ def _read_holder(path: Path) -> tuple[int, int] | None:
         pid, port = doc["pid"], doc["port"]
         if isinstance(pid, bool) or isinstance(port, bool) or not isinstance(pid, int) or not isinstance(port, int):
             return None
-        return pid, port
+        return doc
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def _claim(path: Path) -> bool:
+def _read_holder(path: Path) -> tuple[int, int] | None:
+    """``(pid, port)`` from ``app.json``.  The port is 0 while that app is starting."""
+    doc = _read_doc(path)
+    return None if doc is None else (doc["pid"], doc["port"])
+
+
+def _claim(path: Path, marks: dict | None = None) -> bool:
     """Take the app's place, if no one holds it.  Only one process can.
 
     The claim is written whole to a file of its own, then linked in at ``app.json``, which
@@ -86,7 +118,7 @@ def _claim(path: Path) -> bool:
     """
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     oscompat.chmod_private(path.parent, 0o700)
-    data = json.dumps({"pid": os.getpid(), "port": 0}).encode()
+    data = json.dumps({**(marks or {}), "pid": os.getpid(), "port": 0}).encode()
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     fd = oscompat.open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -116,9 +148,9 @@ def _claim(path: Path) -> bool:
     return True
 
 
-def _say_port(path: Path, port: int) -> None:
+def _say_port(path: Path, port: int, marks: dict | None = None) -> None:
     """The port, once the bridge is up.  Moved into place whole, never rewritten in place."""
-    guitake.write_private_atomic(path, {"pid": os.getpid(), "port": int(port)})
+    guitake.write_private_atomic(path, {**(marks or {}), "pid": os.getpid(), "port": int(port)})
 
 
 def _release(path: Path) -> None:
@@ -191,16 +223,109 @@ def _still(path: Path, holder) -> bool:
     return _read_holder(path) == holder
 
 
+# ------------------------------------------------------------------ a copy from before an update
+
+def _out_of_date(doc: dict | None, marks: dict | None) -> bool:
+    """Whether the app ``doc`` describes is from before an update, as this launch sees it.
+
+    Only a built app judges: a run from source has no executable of its own to compare.
+    A copy that wrote no version is from before this check, so it is older.
+    """
+    if doc is None or not marks or marks.get("exe") is None:
+        return False
+    if doc.get("version") != marks.get("version"):
+        return True
+    exe, was = doc.get("exe"), doc.get("exe_id")
+    return isinstance(exe, str) and was is not None and gui.executable_identity(exe) != was
+
+
+def _playing_for(bridge: int) -> bool:
+    """Whether a take that ``bridge`` started is still playing."""
+    folder = guitake.takes_running_dir(_take_log())
+    try:
+        files = sorted(p for p in folder.glob("*.json") if p.stem.isdigit())
+    except OSError:
+        return False
+    for path in files:
+        doc = guitake.read_take_owner(path)
+        if doc is not None and doc["bridge"] == bridge and oscompat.pid_alive(doc["pid"]):
+            return True
+    return False
+
+
+def _ask_to_quit(url: str, timeout: float = 5.0) -> bool:
+    """Press that app's Quit, through its own page's door: the one-time link, then Quit.
+
+    The same as a click on Quit, so it closes the way Quit always does.
+    """
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+
+    def ask(method, target, headers, body=None):
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
+        try:
+            conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
+            for name, value in {"Host": parts.netloc, **headers}.items():
+                conn.putheader(name, value)
+            if body is not None:
+                conn.putheader("Content-Length", str(len(body)))
+            conn.endheaders(body)
+            resp = conn.getresponse()
+            resp.read()
+            return resp
+        finally:
+            conn.close()
+
+    try:
+        resp = ask("GET", f"{parts.path}?{parts.query}", {"Sec-Fetch-Site": "none"})
+        cookie = (resp.getheader("Set-Cookie") or "").split(";", 1)[0]
+        key = (resp.getheader("Location") or "").partition("#k=")[2]
+        if resp.status != 303 or not cookie or not key:
+            return False
+        resp = ask("POST", "/api/quit", {"Cookie": cookie, "Origin": origin, "X-Plume-Token": key,
+                                         "Content-Type": "application/json",
+                                         "Sec-Fetch-Site": "same-origin"}, b"{}")
+        return resp.status == 200
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+
+
+def _end_out_of_date(path: Path, holder: tuple[int, int], url: str, *, wait: float,
+                     clock=time.monotonic, sleep=time.sleep) -> None:
+    """Close the copy from before an update, which holds the place, and wait for it to go.
+
+    A take playing there is hers: it is never stopped from here.
+    """
+    if _playing_for(holder[0]):
+        raise UpdatedWhilePlaying(url)
+    if not _ask_to_quit(url):
+        raise AppError(UPDATED_WILL_NOT_CLOSE)
+    until = clock() + wait
+    while _read_holder(path) == holder:
+        if clock() >= until:
+            raise AppError(UPDATED_WILL_NOT_CLOSE)
+        sleep(_POLL_S)
+
+
 def claim_or_find(path: Path | None = None, *, wait: float = FIND_WAIT_S, attempts: int = 3,
-                  clock=time.monotonic, sleep=time.sleep) -> str | None:
-    """None once this process holds the app's place, or a fresh link to the app that does."""
+                  marks: dict | None = None, clock=time.monotonic, sleep=time.sleep) -> str | None:
+    """None once this process holds the app's place, or a fresh link to the app that does.
+
+    With ``marks`` (:func:`launch_marks`), an app from before an update is closed first, and
+    the place taken; :class:`UpdatedWhilePlaying` if it is playing a take.
+    """
     path = app_state_path() if path is None else path
     for _ in range(attempts):
-        if _claim(path):
+        if _claim(path, marks):
             return None
         found, what = _find_running(path, wait=wait, clock=clock, sleep=sleep)
         if found == "link":
-            return what
+            doc = _read_doc(path)
+            if not _out_of_date(doc, marks):
+                return what
+            _end_out_of_date(path, (doc["pid"], doc["port"]), what, wait=QUIT_WAIT_S,
+                             clock=clock, sleep=sleep)
+            continue
         # Stale.  Removed only if it still says what was judged stale: a launch that
         # cleared it first may already hold the place again.
         if found == "stale" and _still(path, what):
@@ -527,8 +652,24 @@ def _catch_quit_signals(quit_) -> dict:
     return previous
 
 
+def _tell(line: str) -> None:
+    """A line someone who opened the app sees: a message box where there is one."""
+    if sys.platform == "darwin" and gui.frozen_executable() is not None:
+        try:
+            import subprocess  # noqa: PLC0415
+
+            subprocess.Popen(["osascript", "-e", "on run argv", "-e",
+                              'display alert "Plume" message (item 1 of argv)', "-e", "end run", line],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            pass
+    _show_line(line, wait=True)
+
+
 def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher=None,
-        watcher=None, **server_options) -> dict:
+        watcher=None, tell=None, **server_options) -> dict:
     """Open Plume, or the Plume already open, and return once it has closed.
 
     ``window`` is the window toolkit: None picks one (:func:`plume.appwindow.toolkit`, a
@@ -554,7 +695,19 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
     opener_ = gui.open_in_browser if opener is None else opener
     reap_stale()
     path = app_state_path()
-    url = claim_or_find(path)
+    marks = launch_marks()
+    try:
+        url = claim_or_find(path, marks=marks)
+    except UpdatedWhilePlaying as e:
+        # Her take's page, where she can stop it, and the reason this did not start fresh.
+        if watch is not None:
+            watch.stop()
+        try:
+            opened = bool(opener_(e.link))
+        except Exception:  # noqa: BLE001
+            opened = False
+        (_tell if tell is None else tell)(str(e))
+        return {"already_open": True, "opened": opened, "updated": True, "message": str(e)}
     if url is not None:
         if watch is not None:
             watch.stop()
@@ -585,7 +738,7 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
             def start_app(shown):
                 nonlocal app
                 app = App(takes=takes, opener=shown.show, **server_options).start()
-                _say_port(path, app.server.port)
+                _say_port(path, app.server.port, marks)
                 return app
 
             # Set here, on the main thread; the window wakes it so they run.
@@ -594,7 +747,7 @@ def run(*, takes=None, opener=None, wait=None, write=None, window=None, launcher
             shell.run(start_app)
         else:
             app = App(takes=takes, opener=opener_, **server_options).start()
-            _say_port(path, app.server.port)
+            _say_port(path, app.server.port, marks)
             on_gone.aim(app.quit)
             link = app.open_page()
             if link is not None:
@@ -633,7 +786,9 @@ def command(args):
     as_json = bool(getattr(args, "json", False))
     write = (lambda line: print(line, file=sys.stderr, flush=True)) if as_json else None
     doc = run(takes=args.takes, write=write)
-    if doc["already_open"]:
+    if doc.get("updated"):
+        words = doc["message"]
+    elif doc["already_open"]:
         words = ("Plume is already open." if doc["opened"]
                  else f"Plume is already open. Open this link in your browser: {doc['link']}")
     elif doc["take_stopped"]:

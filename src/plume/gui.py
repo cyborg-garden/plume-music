@@ -251,6 +251,30 @@ def state_path() -> Path:
     return base / "gui.json"
 
 
+def frozen_executable() -> str | None:
+    """The built app's own executable, or None for a run from source."""
+    return sys.executable if getattr(sys, "frozen", False) else None
+
+
+def executable_identity(exe: str | None) -> list[int] | None:
+    """``[inode, mtime_ns]`` of ``exe``, which an install over it changes, or None for none.
+
+    A built app reads modules from its own executable for as long as it runs, so one
+    replaced under it fails at its next import.  An executable that is gone reads as ``[]``.
+    """
+    if exe is None:
+        return None
+    try:
+        st = os.stat(exe)
+    except OSError:
+        return []
+    return [st.st_ino, st.st_mtime_ns]
+
+
+UPDATED = "Plume was updated. Quit Plume and open it again."
+UPDATED_GUI = "Plume was updated. Close plume gui and start it again."
+
+
 def _own_state_path(port: int) -> Path:
     return state_path().with_name(f"gui-{int(port)}.json")
 
@@ -1551,6 +1575,9 @@ class _Handler(BaseHTTPRequestHandler):
         takes = self.gui.takes
         try:
             if op == "start":
+                if self.gui.updated():
+                    # Its next import, and the take it would start, read the new build.
+                    raise guitake.Refused(409, UPDATED if self.gui.app else UPDATED_GUI)
                 self._json(takes.start(body))
             elif op == "stop":
                 self._json(takes.stop())
@@ -1965,6 +1992,13 @@ class GuiServer:
         self._on_quit = on_quit
         self._opener = opener
         self._reopened_at = -math.inf
+        self._exe = frozen_executable()
+        #: What this bridge's executable was when it started (:func:`executable_identity`).
+        self.launched_as = executable_identity(self._exe)
+
+    def updated(self) -> bool:
+        """Whether the built app was installed over since this bridge started."""
+        return self.launched_as is not None and executable_identity(self._exe) != self.launched_as
 
     @property
     def app(self) -> bool:

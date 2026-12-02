@@ -673,6 +673,14 @@ def test_a_second_start_elsewhere_lands_on_the_running_take(tmp_path, docs):
     assert out["screen"] == "live" and out["stop"] is True and out["starts"] == 1
 
 
+def test_a_start_refused_after_an_update_says_to_open_plume_again(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        page.replies.start = [409, {{ error: {json.dumps(gui.UPDATED)} }}];
+        $('start').click(); await page.settle();
+        return {{ ...{LOOK}, note: $('home-note').textContent }};""")
+    assert out["screen"] == "home" and out["note"] == gui.UPDATED
+
+
 def test_a_start_that_cannot_reach_the_bridge_says_so(tmp_path, docs):
     out = run_page(tmp_path, docs, f"""
         page.down = true;

@@ -288,6 +288,14 @@ class Client:
                     break
         return out
 
+    def _from_live(self, sender) -> bool:
+        """True only for a datagram from AbletonOSC's own address.  The reply port is
+        open to every local program; anything else sending to it is ignored."""
+        try:
+            return (sender[0], int(sender[1])) == (HOST, self.port)
+        except (TypeError, ValueError, IndexError):
+            return False
+
     def _replies(self, timeout: float | None):
         """Answers as they arrive, until the time is up or AbletonOSC reports an error."""
         deadline = self.clock() + (self.timeout if timeout is None else timeout)
@@ -297,11 +305,13 @@ class Client:
                 return
             self._in.settimeout(left)
             try:
-                data, _ = self._in.recvfrom(65536)
+                data, sender = self._in.recvfrom(65536)
             except (TimeoutError, socket.timeout):
                 return
             except OSError:
                 return
+            if not self._from_live(sender):
+                continue
             message = decode(data)
             if message is None:
                 continue
@@ -315,7 +325,9 @@ class Client:
         self._in.setblocking(False)
         try:
             while True:
-                data, _ = self._in.recvfrom(65536)
+                data, sender = self._in.recvfrom(65536)
+                if not self._from_live(sender):
+                    continue
                 message = decode(data)
                 if message and message[0] == ERROR_ADDRESS:
                     self.errors.append(" ".join(str(v) for v in message[1]))

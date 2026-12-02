@@ -2096,14 +2096,105 @@ def default_library() -> Path:
     return Path.home() / "Music" / "Plume"
 
 
-def open_in_browser(url: str) -> bool:
-    """The default browser, on any system.  False when there is none to open."""
+#: Seconds a launch file stays before it is removed.  Long enough for a slow
+#: browser to start and read it; any left by a process that ended sooner go at
+#: the next open.
+LAUNCH_FILE_S = 60.0
+
+_LAUNCH_PREFIX = "launch-"
+
+
+def _url_goes_in_argv(platform: str | None = None) -> bool:
+    """True where the browser is started with the URL on its command line.
+
+    That is Linux and the other POSIX desktops (xdg-open or the browser itself),
+    where other users can read a process's command line.  macOS hands the URL to
+    osascript on stdin and Windows to the shell, so neither is a command line.
+    """
+    p = sys.platform if platform is None else platform
+    return p not in ("darwin", "win32")
+
+
+def _sweep_launch_files(folder: Path, *, older_than: float = LAUNCH_FILE_S,
+                        now: float | None = None) -> None:
+    """Remove launch files a previous open left behind.  Best effort."""
+    now = time.time() if now is None else now
+    try:
+        names = [p for p in folder.glob(f"{_LAUNCH_PREFIX}*.html")]
+    except OSError:
+        return
+    for p in names:
+        try:
+            if now - p.lstat().st_mtime >= older_than:
+                p.unlink()
+        except OSError:
+            pass
+
+
+def _write_launch_file(url: str) -> Path:
+    """A 0600 page in the private state folder that sends the browser on to ``url``.
+
+    The browser is then started with this file's path, so the one-time token
+    never appears in a command line.
+    """
+    import html  # noqa: PLC0415
+
+    folder = state_path().parent
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    oscompat.chmod_private(folder, 0o700)
+    _sweep_launch_files(folder)
+    path = folder / f"{_LAUNCH_PREFIX}{secrets.token_hex(8)}.html"
+    target = html.escape(url, quote=True)
+    page = ('<!doctype html><meta charset="utf-8">'
+            '<meta name="referrer" content="no-referrer">'
+            f'<meta http-equiv="refresh" content="0;url={target}">'
+            f'<title>Plume</title><p><a href="{target}">Open Plume</a></p>\n')
+    # O_EXCL and O_NOFOLLOW: nothing planted at this name is written through.
+    fd = oscompat.open_private(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        oscompat.fchmod_private(fd, 0o600)
+        os.write(fd, page.encode("utf-8"))
+    finally:
+        os.close(fd)
+    return path
+
+
+def _remove_later(path: Path, delay: float = LAUNCH_FILE_S) -> None:
+    def remove() -> None:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+    timer = threading.Timer(delay, remove)
+    timer.daemon = True
+    timer.start()
+
+
+def open_in_browser(url: str, *, platform: str | None = None, browse=None) -> bool:
+    """The default browser, on any system.  False when there is none to open.
+
+    Where the browser would get the URL on its command line, it gets the path of
+    a private launch file instead (see :func:`_write_launch_file`).
+    """
     import webbrowser  # noqa: PLC0415
 
+    browse = webbrowser.open if browse is None else browse
+    target = url
+    launch = None
+    if _url_goes_in_argv(platform):
+        try:
+            launch = _write_launch_file(url)
+        except OSError:
+            return False        # never fall back to the URL on a command line
+        target = launch.as_uri()
     try:
-        return bool(webbrowser.open(url))
+        opened = bool(browse(target))
     except webbrowser.Error:
-        return False
+        opened = False
+    if launch is not None:
+        _remove_later(launch)
+    return opened
 
 
 class _Closing(BaseException):

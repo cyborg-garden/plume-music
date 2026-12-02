@@ -3558,6 +3558,59 @@ def default_socket_path() -> str:
     return str(Path(tempfile.gettempdir()) / "plume-live.sock")
 
 
+# -- whose files these are ---------------------------------------------
+#
+# The cue socket and the session folder sit in the temp folder.  On Linux that is
+# /tmp, which every user on the machine can write to, so whoever makes a path
+# first owns it.  On POSIX plume therefore uses a path only when this user owns
+# it.  On macOS the temp folder is the user's own and every check passes.
+# Windows has no uids and keeps its per-user temp folder as the boundary.
+
+def _checks_owner() -> bool:
+    """True where files carry a uid to compare against this process's."""
+    return os.name == "posix" and hasattr(os, "getuid")
+
+
+def _foreign(st: os.stat_result) -> bool:
+    """True when another user owns the file behind ``st``."""
+    return _checks_owner() and st.st_uid != os.getuid()
+
+
+def _foreign_path_msg(path: str, st: os.stat_result, env: str) -> str:
+    return (f"{path} belongs to another user (uid {st.st_uid}), so plume will "
+            f"not use it. Remove it, or set {env} to a path of your own.")
+
+
+def _refuse_foreign_path(path: str, env: str = SOCKET_ENV) -> None:
+    """Raise ``PermissionError`` when ``path`` exists and another user owns it.
+
+    ``lstat``: a symlink someone else planted counts as theirs, wherever it points.
+    """
+    if not _checks_owner():
+        return
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    if _foreign(st):
+        raise PermissionError(_foreign_path_msg(path, st, env))
+
+
+#: Messages already printed by :func:`_warn_once`.
+_WARNED: set[str] = set()
+
+
+def _warn_once(msg: str) -> None:
+    """Say a refusal on stderr once per process, so it is seen but not repeated."""
+    if msg in _WARNED:
+        return
+    _WARNED.add(msg)
+    try:
+        print(f"plume: {msg}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 #: Env var choosing the cue transport: ``unix`` or ``tcp``.  Unset means AF_UNIX
 #: where the platform has it and loopback TCP where it does not (Windows).
 TRANSPORT_ENV = "PLUME_CUE_TRANSPORT"
@@ -3637,8 +3690,10 @@ def _connect(path: str, timeout: float) -> tuple[socket.socket, str | None]:
     Which transport is read off the path itself: a regular file is a TCP
     endpoint, anything else is a unix socket.  So ``plume cue`` needs no flag to
     reach a session started with either.  Raises ``FileNotFoundError`` or
-    ``ConnectionRefusedError`` when nothing is there, like a unix connect.
+    ``ConnectionRefusedError`` when nothing is there, like a unix connect, and
+    ``PermissionError`` when another user owns the path.
     """
+    _refuse_foreign_path(path)
     if _is_endpoint_file(path) or not hasattr(socket, "AF_UNIX"):
         endpoint = _read_endpoint(path)
         if endpoint is None:
@@ -3785,6 +3840,10 @@ class CueServer:
         after proving nobody is listening on it: an unconditional unlink would
         let a second session silently hijack the first one's cues.
         """
+        try:
+            _refuse_foreign_path(self.path)
+        except PermissionError as e:
+            raise RealtimeError(str(e)) from None
         if self.transport == "tcp":
             s = self._bind_tcp()
         else:
@@ -4267,6 +4326,33 @@ def session_dir() -> Path:
     return Path(tempfile.gettempdir()) / "plume-sessions"
 
 
+def _require_private_dir(d: Path) -> None:
+    """On POSIX, refuse a session folder that is not this user's alone.
+
+    It must be a folder owned by this uid with no group or other bits.  A folder
+    this user owns with loose bits is tightened to 0700, as plume always did; one
+    another user owns is refused with :class:`RealtimeError`, never used quietly.
+    """
+    if not _checks_owner():
+        return
+    lst = os.lstat(d)
+    if stat.S_ISLNK(lst.st_mode) and _foreign(lst):
+        raise RealtimeError(_foreign_path_msg(str(d), lst, SESSION_DIR_ENV))
+    st = os.stat(d)
+    if not stat.S_ISDIR(st.st_mode):
+        raise RealtimeError(f"{d} is not a folder, so plume cannot keep its "
+                            f"session list there. Remove it, or set "
+                            f"{SESSION_DIR_ENV} to a folder of your own.")
+    if _foreign(st):
+        raise RealtimeError(_foreign_path_msg(str(d), st, SESSION_DIR_ENV))
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        os.chmod(d, 0o700)
+        if stat.S_IMODE(os.stat(d).st_mode) & 0o077:
+            raise RealtimeError(f"{d} is open to other users and cannot be made "
+                                f"private. Remove it, or set {SESSION_DIR_ENV} "
+                                f"to a folder of your own.")
+
+
 def control_socket_path(pid: int | None = None) -> str:
     """Per-process control socket, for transports that own no cue socket.
 
@@ -4415,13 +4501,19 @@ def register_session(*, kind: str, style: str = "", role: str = "",
     try:
         d = session_dir()
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
-        oscompat.chmod_private(d, 0o700)
+        if _checks_owner():
+            _require_private_dir(d)
+        else:
+            oscompat.chmod_private(d, 0o700)
         tmp = d / f"{rec.pid}.json.tmp"
         fd = oscompat.open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             oscompat.fchmod_private(f.fileno(), 0o600)
             json.dump(rec.to_dict(), f, sort_keys=True)
         oscompat.replace(tmp, rec.path)   # atomic: a lister never sees a half file
+    except RealtimeError as e:
+        _warn_once(str(e))
+        return None
     except OSError:
         return None
     return rec
@@ -4446,6 +4538,15 @@ def list_sessions(*, prune: bool = True) -> list[LiveSession]:
     """
     d = session_dir()
     try:
+        _require_private_dir(d)
+    except FileNotFoundError:
+        return []
+    except RealtimeError as e:
+        _warn_once(str(e))
+        return []
+    except OSError:
+        return []
+    try:
         files = sorted(d.glob("*.json"))
     except OSError:
         return []
@@ -4455,9 +4556,15 @@ def list_sessions(*, prune: bool = True) -> list[LiveSession]:
         try:
             # O_NONBLOCK: a FIFO here must not hang whoever is asking what is playing.
             fd = oscompat.open_private(f, oscompat.read_flags())
+            st = os.fstat(fd)
+            if _foreign(st):
+                # Another user's record says nothing about this user's sessions,
+                # and its pid is not one to signal.  Skipped, and left alone.
+                os.close(fd)
+                continue
             # Checked on the descriptor: a folder named like a record opens, and then
             # cannot be made into a file object, which would leave it open for good.
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            if not stat.S_ISREG(st.st_mode):
                 os.close(fd)
             else:
                 try:

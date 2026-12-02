@@ -128,7 +128,11 @@ jobs:
         run: |
           "$VENV_PY" -m pip install --only-binary :all: --no-binary proxy-tools \
             -c packaging/constraints.txt pywebview
-          "$VENV_PY" -m pip check
+          # imageio-ffmpeg is left out on purpose (see above); anything else broken fails.
+          out="$("$VENV_PY" -m pip check || true)"
+          echo "$out"
+          if echo "$out" | grep -v -e "requires imageio-ffmpeg, which is not installed" \
+               -e "^No broken requirements" | grep -q .; then exit 1; fi
           "$VENV_PY" -m pip list | grep -i -E "webview|pyobjc|proxy|bottle"
 
       - name: Build

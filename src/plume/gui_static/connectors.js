@@ -75,15 +75,16 @@ export function dawOf(id) {
 export function dawGear(choice, dawId) {
   if (choice !== 'out' && choice !== 'only') return '';
   const daw = dawOf(dawId), where = daw && daw.id !== 'other' ? daw.name : 'a DAW';
-  return (choice === 'only' ? ', band only through ' : ', band through ') + where;
+  return (choice === 'only' ? ', band as MIDI only, for ' : ', sending MIDI for ') + where;
 }
 
-/* The DAW row's own state, shown on it while it is closed. */
+/* The DAW row's own state, shown on it while it is closed. Plume sends MIDI and never checks
+   the DAW, so the words say what Plume does and never that the DAW is connected. */
 export function dawState(midiOn, problem, dawId) {
   if (problem) return 'Not on this computer';
   if (!midiOn) return 'Off';
   const daw = dawOf(dawId);
-  return daw && daw.id !== 'other' ? 'On, ' + daw.name : 'On';
+  return daw && daw.id !== 'other' ? 'Sending MIDI for ' + daw.name : 'Sending MIDI';
 }
 
 /* For the agent, pasted once. Its rules follow docs/agents.md: no take is started, and the tune

@@ -783,6 +783,23 @@ def test_the_real_listener_reads_a_real_take(rig):
     assert row["you_trusted"] == ["you_db", "you_busy", "you_notes"]
 
 
+def test_the_live_row_needs_no_import_once_the_bridge_is_up(rig, monkeypatch):
+    """A frozen app re-reads its own executable for every lazy import.  When Plume.app is
+    replaced while it runs, that import fails, the reader swallows it, and the live screen
+    says only "Listening for the key" for the whole take.  The reader is held from the start."""
+    runner = rig.runner()
+    monkeypatch.setitem(sys.modules, "plume.watch", None)   # the archive can no longer be read
+    runner.start({})
+    rig.open_stream(seconds=3.0)
+    sf.write(str(rig.folder / "machine.wav"), np.zeros(SR * 3, dtype=np.float32), SR)
+    (rig.folder / "decisions.ndjson").write_text(json.dumps(
+        {"bar": 0, "t_s": 0.0, "bpm": 120.0, "entry": "drums", "key": "D major"}) + "\n")
+    runner.tick()
+    doc = runner.live()
+    assert doc["state"] == "playing"
+    assert doc["row"] is not None and doc["row"]["key"] == "D major"
+
+
 def test_stream_latency_is_read_and_home_remembers_it(rig, runner):
     runner.start({})
     (rig.folder / "stream.json").write_text(json.dumps(

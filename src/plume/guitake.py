@@ -1198,6 +1198,10 @@ class TakeRunner:
         self._sessions = (lambda: list_sessions(prune=False)) if sessions is None else sessions
         self._stopper = stop_session if stopper is None else stopper
         self._cue = send_cue if cue is None else cue
+        if listener is None:
+            # Held from the start, never imported mid-take: a frozen app reads every lazy
+            # import from its own executable, which an update may have replaced since.
+            from .watch import Listener as listener  # noqa: PLC0415
         self._listener = listener
         self._clock = clock
         self._now = now
@@ -2141,9 +2145,6 @@ class TakeRunner:
             return None
         try:
             if take.listener is None:
-                if self._listener is None:
-                    from .watch import Listener  # noqa: PLC0415 - heavy, and only a take needs it
-                    self._listener = Listener
                 take.listener = self._listener(take.folder, every=1)
             rows = take.listener.poll()
         except Exception:  # noqa: BLE001 - a view of the take must never hurt the take

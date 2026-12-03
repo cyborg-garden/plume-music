@@ -1,6 +1,6 @@
 name: release
 
-# Builds Plume as a one-folder program on macOS (Apple Silicon), Windows and
+# Builds Plume as a one-folder program on macOS (Apple Silicon and Intel), Windows and
 # Linux, packs each with a SHA-256 file, and runs the self-check
 # (packaging/plume_selfcheck.py) inside what a player downloads:
 #
@@ -50,6 +50,10 @@ jobs:
         include:
           - os: macos-latest
             platform: macos-arm64
+          # Intel Macs.  constraints.txt pins the Intel onnxruntime; the
+          # constraints workflow installs those pins on this runner too.
+          - os: macos-15-intel
+            platform: macos-intel
           - os: windows-latest
             platform: windows-x64
           - os: ubuntu-latest
@@ -255,5 +259,5 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$REPO" --draft --verify-tag \
             --title "Plume $TAG" \
-            --notes "Builds for macOS (Apple Silicon, ad-hoc signed), Windows and Linux, not signed with a developer certificate. Each file has a .sha256 file next to it." \
+            --notes "Builds for macOS (Apple Silicon and Intel, ad-hoc signed), Windows and Linux, not signed with a developer certificate. Each file has a .sha256 file next to it." \
             *.dmg *.tar.gz *.zip *.sha256

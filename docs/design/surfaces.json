@@ -1,0 +1,185 @@
+{
+  "$comment": "What a person can do on each of Plume's three surfaces. The app window and the browser page show the same page, so they differ only where the page is told it runs as the app. Agent commands are the plume CLI a coding agent runs. has is yes, partial or no; partial and no say why in note. how names the page element id or the plume subcommand that does it. tests/test_surfaces.py holds this to the page and the CLI. Every button on the page is either a feature's control (how, or controls for more) or listed in other_controls with why it is not in the table, so a new button cannot skip it.",
+  "surfaces": [
+    "app_window",
+    "browser_page",
+    "agent_cli"
+  ],
+  "features": {
+    "start": {
+      "app_window": {
+        "has": "yes",
+        "how": "start",
+        "controls": [
+          "rec-again"
+        ]
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "start",
+        "controls": [
+          "rec-again"
+        ]
+      },
+      "agent_cli": {
+        "has": "yes",
+        "how": "lead",
+        "note": "Also plume jam. An agent starts a take only when the person asks: a take makes real sound."
+      }
+    },
+    "stop": {
+      "app_window": {
+        "has": "yes",
+        "how": "live-stop",
+        "controls": [
+          "elsewhere-stop"
+        ]
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "live-stop",
+        "controls": [
+          "elsewhere-stop"
+        ]
+      },
+      "agent_cli": {
+        "has": "yes",
+        "how": "stop"
+      }
+    },
+    "cue": {
+      "app_window": {
+        "has": "yes",
+        "how": "cue-buttons",
+        "controls": [
+          "cue-busier",
+          "cue-sparser"
+        ]
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "cue-buttons",
+        "controls": [
+          "cue-busier",
+          "cue-sparser"
+        ]
+      },
+      "agent_cli": {
+        "has": "yes",
+        "how": "cue"
+      }
+    },
+    "name_a_take": {
+      "app_window": {
+        "has": "yes",
+        "how": "take-name"
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "take-name"
+      },
+      "agent_cli": {
+        "has": "no",
+        "note": "No command names or keeps a take. keep.json in the take's folder holds the name."
+      }
+    },
+    "play_together": {
+      "app_window": {
+        "has": "yes",
+        "how": "listen-buttons",
+        "controls": [
+          "listen-play"
+        ]
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "listen-buttons",
+        "controls": [
+          "listen-play"
+        ]
+      },
+      "agent_cli": {
+        "has": "no",
+        "note": "No command plays a take back. An agent has no ears in the room."
+      }
+    },
+    "save_mix": {
+      "app_window": {
+        "has": "yes",
+        "how": "show-files"
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "show-files"
+      },
+      "agent_cli": {
+        "has": "no",
+        "note": "No command writes a take's mix.wav. Show files on the page does."
+      }
+    },
+    "daw_connectors": {
+      "app_window": {
+        "has": "yes",
+        "how": "midi-more",
+        "controls": [
+          "daw-ableton",
+          "daw-logic",
+          "daw-other"
+        ]
+      },
+      "browser_page": {
+        "has": "yes",
+        "how": "midi-more",
+        "controls": [
+          "daw-ableton",
+          "daw-logic",
+          "daw-other"
+        ]
+      },
+      "agent_cli": {
+        "has": "yes",
+        "how": "ableton",
+        "note": "Also plume midi. Recording into Ableton Live runs only from the CLI: the page has no button for it."
+      }
+    },
+    "quit": {
+      "app_window": {
+        "has": "yes",
+        "how": "quit",
+        "note": "Also the app menu's Quit and closing the window."
+      },
+      "browser_page": {
+        "has": "partial",
+        "how": "quit",
+        "note": "Only when plume app opened the browser. A page from plume gui has no Quit; Ctrl-C in its terminal ends it."
+      },
+      "agent_cli": {
+        "has": "no",
+        "note": "plume stop ends a take, not the app."
+      }
+    }
+  },
+  "other_controls": {
+    "wordmark": "Moves between the page's screens.",
+    "nav-takes": "Moves between the page's screens.",
+    "nav-settings": "Moves between the page's screens.",
+    "nav-guide": "Moves between the page's screens.",
+    "nav-live": "Moves between the page's screens.",
+    "settings-done": "Moves between the page's screens.",
+    "setup-leave": "Moves between the page's screens.",
+    "home-connectors": "Moves between the page's screens.",
+    "agent-guide": "Moves between the page's screens.",
+    "theme-day": "The page's look, not something Plume does.",
+    "theme-night": "The page's look, not something Plume does.",
+    "problem-reopen": "Recovers a lost page link; the page only.",
+    "keep": "Keeping a take: not yet in this table.",
+    "set-again": "Setting up the input again: not yet in this table.",
+    "agent-copy": "Copies the message for a coding agent; it is how agents get their commands.",
+    "roast-toggle": "Shows or hides the take's notes: not yet in this table.",
+    "video-add": "A take's video: not yet in this table.",
+    "video-show": "A take's video: not yet in this table.",
+    "video-listen": "A take's video: not yet in this table.",
+    "video-save": "A take's video: not yet in this table.",
+    "video-stop": "A take's video: not yet in this table."
+  }
+}

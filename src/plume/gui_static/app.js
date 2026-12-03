@@ -371,7 +371,7 @@ function refreshHead() {
       box.value = t.name || ''; S.nameFor = t.id; S.nameSent = box.value;
     }
     $('keep-path').textContent = t.where;
-  } else S.nameFor = null;
+  } else { S.nameFor = null; nameSaved(false); }
 }
 /* The next thing anyone wants after a take. Only on the one that just ended, so reading an old
    one is not an offer to start. */
@@ -475,6 +475,8 @@ function drawPlayer() {
   Object.keys(S.trackButtons).forEach(function (track) {
     S.trackButtons[track].setAttribute('aria-pressed', track === S.track ? 'true' : 'false');
   });
+  /* The same caution Show files gives a saved mix, while Together is the one chosen. */
+  $('listen-twice').hidden = !(S.track === 'together' && S.take && S.take.band_twice === true);
   placePlayhead();
   if (S.audioOn && !S.frame) S.frame = requestAnimationFrame(followSound);
 }
@@ -498,6 +500,7 @@ function drawListen() {
   const names = { together: 'Together', human: t.recorded_from === 'input' ? 'Your input' : 'Your mic', machine: 'The band' };
   S.track = tracks[0] || null;
   S.trackButtons = {};
+  $('listen-twice').textContent = BAND_TWICE;
   tracks.forEach(function (track) {
     const b = document.createElement('button');
     b.type = 'button'; b.id = 'listen-' + track; b.textContent = names[track];
@@ -627,6 +630,7 @@ async function setKept(kept) {
     keepProblem(id, title, err.status === 401 ? lostWords(!!S.csrf).text : 'That was not saved. Can plume write in this take\'s folder?', 'Keep was not saved for ');
   }
 }
+const BAND_TWICE = 'Your mic may have heard the band too, so the band could be in it twice.';
 /* The take's folder, in the system's file manager. The bridge is told which take and nothing
    else: it opens that take's own folder, with you and the band saved there as one file. */
 function filesWords(doc) {
@@ -634,7 +638,7 @@ function filesWords(doc) {
   if (doc && doc.why === 'stale') return 'The mix.wav in this folder is an older one, and a new one could not be saved.';
   if (doc && doc.why === 'in_use') return 'mix.wav is open in another program, so it could not be updated. Close it there and try again.';
   if (!doc || doc.mix !== true) return 'No mix was saved for this take. Your recordings are in the folder.';
-  if (doc.band_twice === true) return 'Saved as mix.wav. Your mic may have heard the band too, so the band could be in it twice.';
+  if (doc.band_twice === true) return 'Saved as mix.wav. ' + BAND_TWICE;
   return '';
 }
 /* What Show files had to say, on the take it said it about and nowhere else. */
@@ -818,15 +822,23 @@ function videoDrop(ev) {
   drawVideo();
   addVideo(ev.dataTransfer.files && ev.dataTransfer.files[0]);
 }
+/* A quiet word beside the box once the name is on disk. Typing again or leaving the take clears it. */
+function nameSaved(on) {
+  $('name-saved').textContent = on ? 'Saved' : '';
+  $('name-saved').hidden = !on;
+}
 async function rename(id, name) {
   const title = titleOf(S.take), turn = ticket(S.nameTurn, id);
   clearProblem();
+  nameSaved(false);
   try {
     const doc = await post('rename', { take: id, name: name });
     if (turn === S.nameTurn[id]) renamedOnShelf(id, doc.name);
     if (turn !== S.nameTurn[id] || !S.take || S.take.id !== id) return;
     S.take.name = doc.name;
     refreshHead();
+    /* Only beside the words that were saved: anything typed since is not on disk yet. */
+    if (showing(id) && S.nameFor === id && $('take-name').value === name) nameSaved(true);
   } catch (err) {
     if (turn !== S.nameTurn[id]) return;
     keepProblem(id, title, 'That name was not saved.', 'The name was not saved for ');
@@ -842,6 +854,7 @@ function saveName() {
 }
 function leaveName() {
   saveName();
+  nameSaved(false);
   S.nameFor = null;
   $('take-name').value = '';
 }
@@ -977,6 +990,9 @@ function drawOutput() {
 function drawSettings() {
   const doc = S.home;
   if (!doc) return;
+  /* Which Plume this is, so a problem can be written up with it. */
+  $('settings-version').hidden = !doc.version;
+  $('settings-version').textContent = doc.version ? 'Plume ' + doc.version : '';
   /* A device that went away falls back to the default rather than to nothing. */
   if (S.form.device && !doc.devices.some(function (d) { return d.id === S.form.device; })) { S.form.device = null; S.form.channel = null; }
   const device = chosenDevice(), most = device ? device.inputs : 1;
@@ -1945,6 +1961,7 @@ $('nav-takes').addEventListener('click', goShelf);
   window.addEventListener('dragleave', function (ev) { if (!ev.relatedTarget) videoDrag(ev, false); });
   window.addEventListener('drop', videoDrop);
   $('take-name').addEventListener('change', saveName);
+  $('take-name').addEventListener('input', function () { nameSaved(false); });
   $('roast-toggle').addEventListener('click', function () {
     S.roastOn = !S.roastOn;
     save('plume-roast', S.roastOn ? 'on' : 'off');

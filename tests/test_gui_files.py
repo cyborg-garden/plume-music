@@ -1403,6 +1403,17 @@ def test_show_files_says_when_the_band_may_be_in_the_mix_twice(root, shown, clie
     assert resp.status == 200 and json.loads(out) == {"shown": True, "mix": True, "band_twice": twice, "why": None}
 
 
+def test_a_headphones_mic_that_heard_the_band_says_it_may_be_in_the_mix_twice(root, shown, client):
+    human, machine = clicks()
+    folder = make_take(root / "t", human=human, machine=machine)
+    (folder / "session.json").write_text(json.dumps({"seed": 1, "input": {"source": "room", "isolated": True}}))
+    from plume.realtime import _band_in_mic_doc
+    row = {"bar": 4, "t_s": 8.0, "band_in_mic": _band_in_mic_doc(4, 0.31)}
+    (folder / "decisions.ndjson").write_text(json.dumps(row) + "\n")
+    _, out = client.post("/api/reveal", {"take": take_id(client, "t")})
+    assert json.loads(out)["band_twice"] is True
+
+
 def test_no_mix_is_never_said_to_hold_the_band_twice(root, shown, client):
     human, _ = clicks()
     make_take(root / "t", human=human, source="room")

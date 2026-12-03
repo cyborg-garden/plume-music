@@ -129,6 +129,7 @@
       </section>
       <p id="again-row"><button id="set-again" class="textlink" type="button">Set up again</button> <span id="set-again-note" class="note" role="status"></span></p>
       <button id="settings-done" class="textlink" type="button">Done</button>
+      <p id="settings-version" class="note" hidden></p>
     </div>
   </main>
 
@@ -203,6 +204,7 @@
     <p id="files-note" class="note" role="status" hidden></p>
     <div id="keep-panel" hidden>
       <label for="take-name">Name <input id="take-name" type="text" autocomplete="off" maxlength="120" placeholder="Name this take"></label>
+      <span id="name-saved" class="note" role="status" hidden></span>
       <span id="keep-path"></span>
     </div>
     <div id="sheet">
@@ -220,6 +222,7 @@
       <span id="listen-buttons" class="seg" role="group" aria-label="What to hear"></span>
       <input id="listen-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Where in the take">
       <span id="listen-time"></span>
+      <p id="listen-twice" class="note" hidden></p>
       <audio id="player" preload="none" hidden></audio>
     </div>
     <div id="video" hidden>

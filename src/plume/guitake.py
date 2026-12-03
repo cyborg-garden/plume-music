@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import childproc
+from . import __version__, childproc
 from . import inputfx as _inputfx
 from . import oscompat
 from .compose import parse_prompt
@@ -1264,6 +1264,8 @@ class TakeRunner:
                             for name in _instrument.INSTRUMENTS],
             "instrument": self._setup.instrument(),
             "problem": problem,
+            # Which plume this is, for Settings and for anyone writing up a problem.
+            "version": __version__,
             "setup": self._setup_doc(chosen, rows, mark, output),
         }
 

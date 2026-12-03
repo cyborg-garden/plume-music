@@ -162,11 +162,51 @@ def test_a_direct_take_starts_on_together_and_play_is_what_starts_it(tmp_path, d
 
 
 def test_a_take_with_no_together_offers_only_what_it_has(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=False)
     out = run_page(tmp_path, docs, """
         await page.open(ids.tap);
         return { together: !!$('listen-together'), human: !!$('listen-human'),
                  chosen: $('listen-human').getAttribute('aria-pressed') };""")
     assert out == {"together": False, "human": True, "chosen": "true"}
+
+
+TWICE = "Your mic may have heard the band too, so the band could be in it twice."
+
+
+def test_a_mic_take_offers_together_and_says_the_band_could_be_in_it_twice(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=True, recorded_from="mic")
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const chosen = {{ hidden: $('listen-twice').hidden, text: $('listen-twice').textContent,
+                          label: $('listen-together').textContent }};
+        $('listen-play').click(); await page.settle();
+        const playing = {{ hidden: $('listen-twice').hidden, src: $('player').src }};
+        $('listen-machine').click(); await page.settle();
+        const band = $('listen-twice').hidden;
+        $('listen-together').click(); await page.settle();
+        return {{ chosen, playing, band, back: $('listen-twice').hidden }};""")
+    assert out["chosen"] == {"hidden": False, "text": TWICE, "label": "Together"}
+    assert out["playing"]["hidden"] is False and out["playing"]["src"].endswith(f"/audio/together?k={KEY}")
+    assert out["band"] is True and out["back"] is False
+
+
+def test_a_direct_take_says_nothing_about_the_band_twice(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=False, recorded_from="input")
+    out = run_page(tmp_path, docs, """
+        await page.open(ids.tap);
+        return { hidden: $('listen-twice').hidden, together: !!$('listen-together') };""")
+    assert out == {"hidden": True, "together": True}
+
+
+def test_the_twice_note_does_not_follow_to_a_take_without_together(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=True, recorded_from="mic")
+    docs["docs"][docs["ids"]["other"]].update(together=False)
+    out = run_page(tmp_path, docs, """
+        await page.open(ids.tap);
+        await page.shelf();
+        await page.open(ids.other);
+        return $('listen-twice').hidden;""")
+    assert out is True
 
 
 def test_all_moments_and_the_log_row_sit_together_under_the_player():
@@ -280,6 +320,90 @@ def test_a_name_saved_normally_still_saves(tmp_path, docs):
         return { posts: page.posts('rename'), title: $('rec-title').textContent };""")
     assert out["posts"] == [{"take": docs["ids"]["tap"], "name": "better name"}]
     assert out["title"] == "better name"
+
+
+SAVED = "{hidden: $('name-saved').hidden, text: $('name-saved').textContent}"
+
+
+def test_a_saved_name_says_saved_beside_the_box(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const before = {SAVED};
+        page.type('better name');
+        $('record').focus();
+        await page.settle();
+        const after = {SAVED};
+        page.type('another');
+        $('take-name').fire('input');
+        return {{ before, after, typing: {SAVED} }};""")
+    assert out["before"]["hidden"] is True
+    assert out["after"] == {"hidden": False, "text": "Saved"}
+    assert out["typing"]["hidden"] is True
+
+
+def test_a_name_that_did_not_save_says_so_and_not_saved(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.failNext.rename = 1;
+        page.type('will fail');
+        $('record').focus();
+        await page.settle();
+        return {{ saved: {SAVED}, error: $('keep-error').hidden, words: $('keep-error').textContent }};""")
+    assert out["saved"]["hidden"] is True
+    assert out["error"] is False and out["words"] == "That name was not saved."
+
+
+def test_saved_stays_with_the_take_it_was_said_for(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.type('first name');
+        $('record').focus();
+        await page.settle();
+        await page.shelf();
+        await page.open(ids.other);
+        return {SAVED};""")
+    assert out["hidden"] is True
+
+
+def test_undoing_keep_takes_saved_away(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.type('better name');
+        $('record').focus();
+        await page.settle();
+        const before = {SAVED};
+        $('keep').click();
+        await page.settle();
+        return {{ before, after: {SAVED} }};""")
+    assert out["before"]["hidden"] is False
+    assert out["after"]["hidden"] is True
+
+
+def test_saved_is_not_said_beside_words_typed_after_the_save_was_sent(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const open = page.hold('rename');
+        page.type('sent name');
+        $('record').focus();
+        page.type('sent name and more');
+        open();
+        await page.settle();
+        return {SAVED};""")
+    assert out["hidden"] is True
+
+
+def test_a_slow_rename_answer_says_saved_on_no_other_take(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const open = page.hold('rename');
+        page.type('late name');
+        $('record').focus();
+        await page.shelf();
+        await page.open(ids.other);
+        open();
+        await page.settle();
+        return {SAVED};""")
+    assert out["hidden"] is True
 
 
 def test_a_slow_rename_answer_does_not_land_on_the_next_take(tmp_path, docs):
@@ -3911,3 +4035,29 @@ def test_the_bridge_serves_the_icon_as_an_image(tmp_path, monkeypatch):
         srv.close()
     assert resp.status == 200 and resp.getheader("Content-Type") == "image/svg+xml"
     assert body == (STATIC / "icon.svg").read_bytes()
+
+
+# ------------------------------------------------------------------- the version
+
+def test_home_says_which_plume_this_is(docs):
+    import plume
+    assert docs["home"]["version"] == plume.__version__
+
+
+def test_settings_says_which_plume_this_is(tmp_path, docs):
+    import plume
+    out = run_page(tmp_path, docs, """
+        $('nav-settings').click();
+        await page.settle();
+        return { screen: document.body.getAttribute('data-screen'),
+                 hidden: $('settings-version').hidden, text: $('settings-version').textContent };""")
+    assert out == {"screen": "settings", "hidden": False, "text": f"Plume {plume.__version__}"}
+
+
+def test_settings_says_no_version_it_was_not_told(tmp_path, docs):
+    docs["home"].pop("version")
+    out = run_page(tmp_path, docs, """
+        $('nav-settings').click();
+        await page.settle();
+        return $('settings-version').hidden;""")
+    assert out is True

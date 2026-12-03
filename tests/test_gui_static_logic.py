@@ -439,16 +439,20 @@ def connectors_js(tmp_path, expr):
 
 
 @pytest.mark.parametrize("choice,daw,want", [
-    ("off", "ableton", ""), ("out", None, ", band through a DAW"), ("only", None, ", band only through a DAW"),
-    ("out", "ableton", ", band through Ableton Live"), ("only", "logic", ", band only through Logic Pro"),
-    ("out", "other", ", band through a DAW"), ("out", "cubase", ", band through a DAW"), ("nonsense", "logic", "")])
+    ("off", "ableton", ""), ("out", None, ", sending MIDI for a DAW"),
+    ("only", None, ", band as MIDI only, for a DAW"),
+    ("out", "ableton", ", sending MIDI for Ableton Live"), ("only", "logic", ", band as MIDI only, for Logic Pro"),
+    ("out", "other", ", sending MIDI for a DAW"), ("out", "cubase", ", sending MIDI for a DAW"),
+    ("nonsense", "logic", "")])
 def test_home_names_the_daw_only_when_the_band_goes_through_it(tmp_path, choice, daw, want):
+    """Plume sends MIDI and never checks the DAW, so no line reads as a connection to it."""
     assert connectors_js(tmp_path, f"connectors.dawGear({json.dumps(choice)}, {json.dumps(daw)})") == want
 
 
 @pytest.mark.parametrize("on,problem,daw,want", [
-    (False, None, "ableton", "Off"), (True, None, None, "On"), (True, None, "logic", "On, Logic Pro"),
-    (True, None, "other", "On"), (True, "no port", "ableton", "Not on this computer"),
+    (False, None, "ableton", "Off"), (True, None, None, "Sending MIDI"),
+    (True, None, "logic", "Sending MIDI for Logic Pro"),
+    (True, None, "other", "Sending MIDI"), (True, "no port", "ableton", "Not on this computer"),
     (False, "no part", None, "Not on this computer")])
 def test_the_daw_row_says_its_state_while_closed(tmp_path, on, problem, daw, want):
     args = ", ".join(json.dumps(v) for v in (on, problem, daw))

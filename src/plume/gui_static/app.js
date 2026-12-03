@@ -1409,6 +1409,8 @@ async function startTake(heard) {
     if (!answer) backHome('This page could not reach Plume. If it has closed, open it again.');
     else if (answer.status === 400 && answer.doc && answer.doc.field === 'style') { drawStyle(); backHome(answer.doc.error); }
     else if (answer.status === 400 && answer.doc && answer.doc.error) backHome(answer.doc.error, true);
+    /* The bridge's own words, such as an update that needs Plume opened again. */
+    else if (answer.status === 409 && answer.doc && answer.doc.error) backHome(answer.doc.error);
     else backHome('The take did not start.');
     return;
   }

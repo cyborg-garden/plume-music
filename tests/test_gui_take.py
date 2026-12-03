@@ -783,6 +783,49 @@ def test_the_real_listener_reads_a_real_take(rig):
     assert row["you_trusted"] == ["you_db", "you_busy", "you_notes"]
 
 
+def test_the_live_row_needs_no_import_once_the_bridge_is_up(rig, monkeypatch):
+    """A frozen app re-reads its own executable for every lazy import.  When Plume.app is
+    replaced while it runs, that import fails, the reader swallows it, and the live screen
+    says only "Listening for the key" for the whole take.  The reader is held from the start."""
+    runner = rig.runner()
+    monkeypatch.setitem(sys.modules, "plume.watch", None)   # the archive can no longer be read
+    runner.start({})
+    rig.open_stream(seconds=3.0)
+    sf.write(str(rig.folder / "machine.wav"), np.zeros(SR * 3, dtype=np.float32), SR)
+    (rig.folder / "decisions.ndjson").write_text(json.dumps(
+        {"bar": 0, "t_s": 0.0, "bpm": 120.0, "entry": "drums", "key": "D major"}) + "\n")
+    runner.tick()
+    doc = runner.live()
+    assert doc["state"] == "playing"
+    assert doc["row"] is not None and doc["row"]["key"] == "D major"
+
+
+def test_a_live_row_that_cannot_be_read_is_said_once_in_the_take_log(rig):
+    """The take plays on when its row cannot be read, but the reason is written down once,
+    so a live screen stuck on "Listening for the key" has an answer in the log."""
+    calls = []
+
+    class Broken:
+        def __init__(self, folder, every):  # noqa: ARG002
+            calls.append(folder)
+
+        def poll(self):
+            raise RuntimeError("the archive could not be read")
+
+    runner = rig.runner(listener=Broken)
+    runner.start({})
+    rig.state_dir.mkdir(exist_ok=True)
+    rig.open_stream(seconds=1.0)
+    rig.hit_first_bar()
+    for _ in range(4):
+        rig.clock.t += 1.0
+        runner.tick()
+    assert runner.live()["state"] in ("waiting", "playing")
+    log = (rig.state_dir / "take.log").read_text()
+    assert log.count("the archive could not be read") == 1
+    assert "RuntimeError" in log
+
+
 def test_stream_latency_is_read_and_home_remembers_it(rig, runner):
     runner.start({})
     (rig.folder / "stream.json").write_text(json.dumps(

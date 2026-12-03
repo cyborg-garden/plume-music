@@ -283,8 +283,9 @@ def default_spawner(argv: list[str], log_path: Path):
     if os.environ.get(AUDIO_CONSENT_ENV, "").strip().lower() in AUDIO_CONSENT_OFF:
         raise SoundOff(SOUND_OFF)
     log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # O_NOFOLLOW: a planted symlink must not point stderr at something else.
-    log = oscompat.open_private(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_NOFOLLOW: a planted symlink must not point stderr at something else.  O_APPEND:
+    # the bridge adds a line of its own there, which the take's writes must not cover.
+    log = oscompat.open_private(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND, 0o600)
     try:
         oscompat.fchmod_private(log, 0o600)
         return subprocess.Popen(
@@ -1166,6 +1167,7 @@ class _Take:
     stop_since: float = 0.0
     note: str | None = None
     listener: object = None
+    row_failed: bool = False
 
 
 def _same_dir(a, b) -> bool:
@@ -1198,6 +1200,10 @@ class TakeRunner:
         self._sessions = (lambda: list_sessions(prune=False)) if sessions is None else sessions
         self._stopper = stop_session if stopper is None else stopper
         self._cue = send_cue if cue is None else cue
+        if listener is None:
+            # Held from the start, never imported mid-take: a frozen app reads every lazy
+            # import from its own executable, which an update may have replaced since.
+            from .watch import Listener as listener  # noqa: PLC0415
         self._listener = listener
         self._clock = clock
         self._now = now
@@ -2141,16 +2147,32 @@ class TakeRunner:
             return None
         try:
             if take.listener is None:
-                if self._listener is None:
-                    from .watch import Listener  # noqa: PLC0415 - heavy, and only a take needs it
-                    self._listener = Listener
                 take.listener = self._listener(take.folder, every=1)
             rows = take.listener.poll()
-        except Exception:  # noqa: BLE001 - a view of the take must never hurt the take
+        except Exception as e:  # noqa: BLE001 - a view of the take must never hurt the take
+            if not take.row_failed:
+                take.row_failed = True
+                self._log_once(f"plume gui: the live view cannot read this take: "
+                               f"{type(e).__name__}: {e}")
             return None
         if not rows:
             return None
         return {name: _finite(rows[-1].get(name)) for name in _ROW_FIELDS}
+
+    def _log_once(self, line: str) -> None:
+        """A line for the take log, beside what the take writes there, or stderr."""
+        try:
+            fd = oscompat.open_private(Path(self._log_path()), os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                                       0o600)
+            try:
+                os.write(fd, (line + "\n").encode("utf-8", "replace"))
+            finally:
+                os.close(fd)
+        except (OSError, ValueError):
+            try:
+                print(line, file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001 - nowhere to say it is no reason to stop
+                pass
 
     @staticmethod
     def _read_stream(take: _Take) -> dict | None:

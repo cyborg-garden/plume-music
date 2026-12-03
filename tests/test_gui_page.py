@@ -673,6 +673,14 @@ def test_a_second_start_elsewhere_lands_on_the_running_take(tmp_path, docs):
     assert out["screen"] == "live" and out["stop"] is True and out["starts"] == 1
 
 
+def test_a_start_refused_after_an_update_says_to_open_plume_again(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        page.replies.start = [409, {{ error: {json.dumps(gui.UPDATED)} }}];
+        $('start').click(); await page.settle();
+        return {{ ...{LOOK}, note: $('home-note').textContent }};""")
+    assert out["screen"] == "home" and out["note"] == gui.UPDATED
+
+
 def test_a_start_that_cannot_reach_the_bridge_says_so(tmp_path, docs):
     out = run_page(tmp_path, docs, f"""
         page.down = true;
@@ -3346,9 +3354,9 @@ def test_ticking_the_daw_choice_saves_it_and_offers_muting(tmp_path, docs):
         return {{ ticked, muted, off: {MIDI}, said: page.posts('midi'), body: page.posts('start')[0] }};""")
     assert out["said"] == [{"midi": "out"}, {"midi": "only"}, {"midi": "off"}]
     assert out["ticked"]["out"] and out["ticked"]["onlyRow"] and not out["ticked"]["only"]
-    assert out["ticked"]["gear"].endswith(", band through a DAW")
+    assert out["ticked"]["gear"].endswith(", sending MIDI for a DAW")
     assert out["muted"]["out"] and out["muted"]["only"]
-    assert out["muted"]["gear"].endswith(", band only through a DAW")
+    assert out["muted"]["gear"].endswith(", band as MIDI only, for a DAW")
     assert not out["off"]["out"] and not out["off"]["onlyRow"] and "DAW" not in out["off"]["gear"]
     assert out["body"] == {"style": ""}
 
@@ -3357,7 +3365,7 @@ def test_a_saved_daw_choice_shows_ticked(tmp_path, docs):
     _midi(docs, "only")
     out = run_page(tmp_path, docs, f"return {MIDI};")
     assert out["out"] and out["onlyRow"] and out["only"]
-    assert out["gear"].endswith(", band only through a DAW")
+    assert out["gear"].endswith(", band as MIDI only, for a DAW")
 
 
 def test_without_the_midi_part_the_choice_is_explained_not_offered(tmp_path, docs):
@@ -3619,9 +3627,9 @@ def test_a_remembered_daw_comes_back_and_a_strange_one_is_no_choice(tmp_path, do
         $('nav-takes').click(); await page.settle(); $('nav-settings').click(); await page.settle();
         return {{ kept, strange: {DAW} }};""")
     assert out["kept"]["pressed"] == ["logic"] and out["kept"]["guide"]
-    assert out["kept"]["state"] == "On, Logic Pro" and out["kept"]["gear"].endswith(", band through Logic Pro")
+    assert out["kept"]["state"] == "Sending MIDI for Logic Pro" and out["kept"]["gear"].endswith(", sending MIDI for Logic Pro")
     assert out["strange"]["pressed"] == [] and not out["strange"]["guide"]
-    assert out["strange"]["state"] == "On" and out["strange"]["gear"].endswith(", band through a DAW")
+    assert out["strange"]["state"] == "Sending MIDI" and out["strange"]["gear"].endswith(", sending MIDI for a DAW")
 
 
 def test_a_daw_choice_that_cannot_be_kept_still_shows_its_steps(tmp_path, docs):
@@ -3647,10 +3655,10 @@ def test_home_names_the_daw_once_the_band_goes_through_it(tmp_path, docs):
         $('settings-done').click(); await page.settle();
         return {{ on, only, home: $('home-gear').textContent, said: page.posts('midi') }};""")
     assert out["said"] == [{"midi": "out"}, {"midi": "only"}]
-    assert out["on"]["state"] == "On, Ableton Live" and out["on"]["gear"].endswith(", band through Ableton Live")
-    assert out["only"]["gear"].endswith(", band only through Ableton Live")
+    assert out["on"]["state"] == "Sending MIDI for Ableton Live" and out["on"]["gear"].endswith(", sending MIDI for Ableton Live")
+    assert out["only"]["gear"].endswith(", band as MIDI only, for Ableton Live")
     assert out["only"]["shown"] and "headphones" in out["only"]["words"]
-    assert out["home"].endswith(", band only through Ableton Live")
+    assert out["home"].endswith(", band as MIDI only, for Ableton Live")
 
 
 def test_a_daw_that_cannot_be_had_says_so_on_its_row(tmp_path, docs):

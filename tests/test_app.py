@@ -526,7 +526,7 @@ def test_a_claim_still_holds_where_files_cannot_be_linked(state, monkeypatch):  
 
 def test_a_place_that_keeps_coming_back_is_said_in_plain_words(state, monkeypatch):  # noqa: ARG001
     path = plume_app.app_state_path()
-    monkeypatch.setattr(plume_app, "_claim", lambda p: False)
+    monkeypatch.setattr(plume_app, "_claim", lambda p, marks=None: False)
     monkeypatch.setattr(plume_app, "_find_running", lambda p, **kw: ("stale", (os.getppid(), 1)))
     with pytest.raises(plume_app.AppError) as raised:
         plume_app.claim_or_find(path, wait=0)
@@ -704,3 +704,165 @@ def test_plume_app_is_a_verb_with_its_handler_outside_the_cli():
     args = parser.parse_args(["app", "--takes", "somewhere"])
     assert args.takes == "somewhere"
     assert "def cmd_app" not in open(cli.__file__, encoding="utf-8").read()
+
+
+# ------------------------------------------------------------------ an update under a running app
+
+def _built_app(tmp_path, monkeypatch):
+    """A stand-in for the built app's own executable, so this run counts as one."""
+    exe = tmp_path / "bundle" / "plume"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"one build")
+    monkeypatch.setattr(gui, "frozen_executable", lambda: str(exe))
+    return exe
+
+
+def _install_over(exe):
+    """What an installer does: a new file put in the old one's place."""
+    new = exe.with_name(exe.name + ".new")
+    new.write_bytes(b"the next build")
+    os.replace(new, exe)
+
+
+def test_start_is_refused_in_plain_words_once_the_app_was_updated(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    exe = _built_app(tmp_path, monkeypatch)
+    srv = gui.GuiServer(roots=[library], log=lambda line: None, on_quit=lambda: None,
+                        opener=lambda url: True, **QUIET).start()
+    try:
+        client = Client(srv).login()
+        _install_over(exe)
+        resp, out = client.post("/api/start", {})
+        assert resp.status == 409
+        assert json.loads(out)["error"] == "Plume was updated. Quit Plume and open it again."
+    finally:
+        srv.close()
+
+
+def test_start_is_not_refused_while_the_app_is_the_one_it_launched_as(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    _built_app(tmp_path, monkeypatch)
+    srv = gui.GuiServer(roots=[library], log=lambda line: None, on_quit=lambda: None,
+                        opener=lambda url: True, **QUIET).start()
+    try:
+        resp, out = Client(srv).login().post("/api/start", {})
+        assert "updated" not in json.loads(out).get("error", "")
+    finally:
+        srv.close()
+
+
+def test_a_run_from_source_never_counts_as_updated(library, state):  # noqa: ARG001
+    assert gui.frozen_executable() is None
+    srv = gui.GuiServer(roots=[library], log=lambda line: None, write_state=False, **QUIET)
+    assert srv.launched_as is None and srv.updated() is False
+    assert plume_app.launch_marks()["exe"] is None
+
+
+def _first_app(library, marks_exe=None):
+    """A first app, run on a thread.  Its port, once up, and its result, once closed."""
+    up = threading.Event()
+    first = {}
+
+    def wait(running):
+        first["port"] = running.server.port
+        first["app"] = running
+        up.set()
+        running.wait(20)
+
+    thread = threading.Thread(target=lambda: first.update(doc=plume_app.run(
+        takes=library, opener=lambda url: True, wait=wait, **QUIET)), daemon=True)
+    thread.start()
+    assert up.wait(10)
+    return first, thread
+
+
+def test_opening_an_updated_app_ends_the_copy_from_before_and_starts_fresh(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    exe = _built_app(tmp_path, monkeypatch)
+    first, thread = _first_app(library)
+    try:
+        before = plume_app._read_doc(plume_app.app_state_path())
+        assert before["exe"] == str(exe) and before["exe_id"] == gui.executable_identity(str(exe))
+        _install_over(exe)
+        second = {}
+        opened = []
+
+        def wait(running):
+            second["port"] = running.server.port
+            running.quit()
+
+        doc = plume_app.run(takes=library, opener=lambda url: opened.append(url) or True, wait=wait, **QUIET)
+        thread.join(20)
+        assert not thread.is_alive() and first["doc"]["already_open"] is False
+        assert doc["already_open"] is False and second["port"] != first["port"]
+        assert len(opened) == 1 and f":{second['port']}/" in opened[0]
+    finally:
+        if thread.is_alive():
+            first["app"].quit()
+            thread.join(20)
+
+
+def test_an_updated_app_leaves_a_playing_take_alone_and_says_so(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    exe = _built_app(tmp_path, monkeypatch)
+    first, thread = _first_app(library)
+    take = _sleeper()
+    try:
+        _owner(state, bridge=os.getpid(), pid=take.pid, folder=library / "2031-02-03-040506")
+        _install_over(exe)
+        opened, told = [], []
+        doc = plume_app.run(takes=library, opener=lambda url: opened.append(url) or True,
+                            tell=told.append, **QUIET)
+        assert doc["already_open"] is True and doc["updated"] is True
+        assert told == ["Plume was updated while a take is playing. "
+                        "Finish or stop that take, then open Plume again."]
+        # Her page, with the take on it, so she can stop it there.
+        assert len(opened) == 1 and f":{first['port']}/auth?token=" in opened[0]
+        assert thread.is_alive() and plume_app._read_holder(plume_app.app_state_path())[1] == first["port"]
+    finally:
+        take.kill()
+        take.wait()
+        first["app"].quit()
+        thread.join(20)
+
+
+def test_a_run_from_source_opens_the_running_copy_whatever_its_version(library, state):  # noqa: ARG001
+    first, thread = _first_app(library)
+    try:
+        path = plume_app.app_state_path()
+        doc = plume_app._read_doc(path)
+        gui.guitake.write_private_atomic(path, {**doc, "version": "0.0.1"})
+        seen = []
+        assert plume_app.run(takes=library, opener=lambda url: seen.append(url) or True,
+                             **QUIET) == {"already_open": True, "opened": True}
+        assert thread.is_alive()
+    finally:
+        first["app"].quit()
+        thread.join(20)
+
+
+def test_an_older_version_found_running_is_ended_too(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    """A copy from before this check wrote no version: it is older, and ended the same way."""
+    _built_app(tmp_path, monkeypatch)
+    first, thread = _first_app(library)
+    try:
+        path = plume_app.app_state_path()
+        held = plume_app._read_holder(path)
+        gui.guitake.write_private_atomic(path, {"pid": held[0], "port": held[1]})
+        doc = plume_app.run(takes=library, opener=lambda url: True, wait=lambda running: running.quit(), **QUIET)
+        thread.join(20)
+        assert doc["already_open"] is False and not thread.is_alive()
+    finally:
+        if thread.is_alive():
+            first["app"].quit()
+            thread.join(20)
+
+
+def test_a_copy_that_will_not_close_is_said_in_plain_words(library, state, tmp_path, monkeypatch):  # noqa: ARG001
+    exe = _built_app(tmp_path, monkeypatch)
+    first, thread = _first_app(library)
+    try:
+        _install_over(exe)
+        monkeypatch.setattr(plume_app, "_ask_to_quit", lambda url: False)
+        monkeypatch.setattr(plume_app, "QUIT_WAIT_S", 0.5)
+        with pytest.raises(plume_app.AppError, match="Quit it, then open Plume again"):
+            plume_app.run(takes=library, opener=lambda url: True, **QUIET)
+    finally:
+        first["app"].quit()
+        thread.join(20)

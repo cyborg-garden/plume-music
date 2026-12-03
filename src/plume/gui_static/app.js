@@ -822,15 +822,22 @@ function videoDrop(ev) {
   drawVideo();
   addVideo(ev.dataTransfer.files && ev.dataTransfer.files[0]);
 }
+/* A quiet word beside the box once the name is on disk. Typing again or leaving the take clears it. */
+function nameSaved(on) {
+  $('name-saved').textContent = on ? 'Saved' : '';
+  $('name-saved').hidden = !on;
+}
 async function rename(id, name) {
   const title = titleOf(S.take), turn = ticket(S.nameTurn, id);
   clearProblem();
+  nameSaved(false);
   try {
     const doc = await post('rename', { take: id, name: name });
     if (turn === S.nameTurn[id]) renamedOnShelf(id, doc.name);
     if (turn !== S.nameTurn[id] || !S.take || S.take.id !== id) return;
     S.take.name = doc.name;
     refreshHead();
+    if (showing(id) && S.nameFor === id) nameSaved(true);
   } catch (err) {
     if (turn !== S.nameTurn[id]) return;
     keepProblem(id, title, 'That name was not saved.', 'The name was not saved for ');
@@ -846,6 +853,7 @@ function saveName() {
 }
 function leaveName() {
   saveName();
+  nameSaved(false);
   S.nameFor = null;
   $('take-name').value = '';
 }
@@ -1949,6 +1957,7 @@ $('nav-takes').addEventListener('click', goShelf);
   window.addEventListener('dragleave', function (ev) { if (!ev.relatedTarget) videoDrag(ev, false); });
   window.addEventListener('drop', videoDrop);
   $('take-name').addEventListener('change', saveName);
+  $('take-name').addEventListener('input', function () { nameSaved(false); });
   $('roast-toggle').addEventListener('click', function () {
     S.roastOn = !S.roastOn;
     save('plume-roast', S.roastOn ? 'on' : 'off');

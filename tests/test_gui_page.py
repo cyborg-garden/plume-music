@@ -322,6 +322,63 @@ def test_a_name_saved_normally_still_saves(tmp_path, docs):
     assert out["title"] == "better name"
 
 
+SAVED = "{hidden: $('name-saved').hidden, text: $('name-saved').textContent}"
+
+
+def test_a_saved_name_says_saved_beside_the_box(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const before = {SAVED};
+        page.type('better name');
+        $('record').focus();
+        await page.settle();
+        const after = {SAVED};
+        page.type('another');
+        $('take-name').fire('input');
+        return {{ before, after, typing: {SAVED} }};""")
+    assert out["before"]["hidden"] is True
+    assert out["after"] == {"hidden": False, "text": "Saved"}
+    assert out["typing"]["hidden"] is True
+
+
+def test_a_name_that_did_not_save_says_so_and_not_saved(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.failNext.rename = 1;
+        page.type('will fail');
+        $('record').focus();
+        await page.settle();
+        return {{ saved: {SAVED}, error: $('keep-error').hidden, words: $('keep-error').textContent }};""")
+    assert out["saved"]["hidden"] is True
+    assert out["error"] is False and out["words"] == "That name was not saved."
+
+
+def test_saved_stays_with_the_take_it_was_said_for(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.type('first name');
+        $('record').focus();
+        await page.settle();
+        await page.shelf();
+        await page.open(ids.other);
+        return {SAVED};""")
+    assert out["hidden"] is True
+
+
+def test_a_slow_rename_answer_says_saved_on_no_other_take(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const open = page.hold('rename');
+        page.type('late name');
+        $('record').focus();
+        await page.shelf();
+        await page.open(ids.other);
+        open();
+        await page.settle();
+        return {SAVED};""")
+    assert out["hidden"] is True
+
+
 def test_a_slow_rename_answer_does_not_land_on_the_next_take(tmp_path, docs):
     out = run_page(tmp_path, docs, """
         await page.open(ids.tap);

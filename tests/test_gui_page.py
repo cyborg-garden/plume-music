@@ -365,6 +365,33 @@ def test_saved_stays_with_the_take_it_was_said_for(tmp_path, docs):
     assert out["hidden"] is True
 
 
+def test_undoing_keep_takes_saved_away(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.type('better name');
+        $('record').focus();
+        await page.settle();
+        const before = {SAVED};
+        $('keep').click();
+        await page.settle();
+        return {{ before, after: {SAVED} }};""")
+    assert out["before"]["hidden"] is False
+    assert out["after"]["hidden"] is True
+
+
+def test_saved_is_not_said_beside_words_typed_after_the_save_was_sent(tmp_path, docs):
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const open = page.hold('rename');
+        page.type('sent name');
+        $('record').focus();
+        page.type('sent name and more');
+        open();
+        await page.settle();
+        return {SAVED};""")
+    assert out["hidden"] is True
+
+
 def test_a_slow_rename_answer_says_saved_on_no_other_take(tmp_path, docs):
     out = run_page(tmp_path, docs, f"""
         await page.open(ids.tap);

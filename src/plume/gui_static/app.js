@@ -371,7 +371,7 @@ function refreshHead() {
       box.value = t.name || ''; S.nameFor = t.id; S.nameSent = box.value;
     }
     $('keep-path').textContent = t.where;
-  } else S.nameFor = null;
+  } else { S.nameFor = null; nameSaved(false); }
 }
 /* The next thing anyone wants after a take. Only on the one that just ended, so reading an old
    one is not an offer to start. */
@@ -837,7 +837,8 @@ async function rename(id, name) {
     if (turn !== S.nameTurn[id] || !S.take || S.take.id !== id) return;
     S.take.name = doc.name;
     refreshHead();
-    if (showing(id) && S.nameFor === id) nameSaved(true);
+    /* Only beside the words that were saved: anything typed since is not on disk yet. */
+    if (showing(id) && S.nameFor === id && $('take-name').value === name) nameSaved(true);
   } catch (err) {
     if (turn !== S.nameTurn[id]) return;
     keepProblem(id, title, 'That name was not saved.', 'The name was not saved for ');

@@ -989,6 +989,9 @@ function drawOutput() {
 function drawSettings() {
   const doc = S.home;
   if (!doc) return;
+  /* Which Plume this is, so a problem can be written up with it. */
+  $('settings-version').hidden = !doc.version;
+  $('settings-version').textContent = doc.version ? 'Plume ' + doc.version : '';
   /* A device that went away falls back to the default rather than to nothing. */
   if (S.form.device && !doc.devices.some(function (d) { return d.id === S.form.device; })) { S.form.device = null; S.form.channel = null; }
   const device = chosenDevice(), most = device ? device.inputs : 1;

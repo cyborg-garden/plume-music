@@ -4008,3 +4008,29 @@ def test_the_bridge_serves_the_icon_as_an_image(tmp_path, monkeypatch):
         srv.close()
     assert resp.status == 200 and resp.getheader("Content-Type") == "image/svg+xml"
     assert body == (STATIC / "icon.svg").read_bytes()
+
+
+# ------------------------------------------------------------------- the version
+
+def test_home_says_which_plume_this_is(docs):
+    import plume
+    assert docs["home"]["version"] == plume.__version__
+
+
+def test_settings_says_which_plume_this_is(tmp_path, docs):
+    import plume
+    out = run_page(tmp_path, docs, """
+        $('nav-settings').click();
+        await page.settle();
+        return { screen: document.body.getAttribute('data-screen'),
+                 hidden: $('settings-version').hidden, text: $('settings-version').textContent };""")
+    assert out == {"screen": "settings", "hidden": False, "text": f"Plume {plume.__version__}"}
+
+
+def test_settings_says_no_version_it_was_not_told(tmp_path, docs):
+    docs["home"].pop("version")
+    out = run_page(tmp_path, docs, """
+        $('nav-settings').click();
+        await page.settle();
+        return $('settings-version').hidden;""")
+    assert out is True

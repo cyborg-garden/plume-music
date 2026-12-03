@@ -617,7 +617,7 @@ two files to work with:
 - `human.wav` is the mic. On speakers, this is already a recording of the room with
   everything in it, and for the example above the player preferred it to every mix.
 - `machine.wav` is the band alone. The two are not aligned: to line them up, drop the first
-  part of `human.wav` by your measured delay. A finished take with both files has Together under its picture on the page, which lines them up by the delay the device reported and mixes them as it plays. On a mic take the page says the mic may have heard the band too, so the band could be in it twice.
+  part of `human.wav` by your measured delay. A finished take with both files has Together under its picture on the page, which lines them up by the delay the device reported and mixes them as it plays. On a mic that could hear the band, from speakers or a headphones take whose mic heard it anyway, the page says the band could be in it twice. A direct input or a headphones mic is the player alone.
 
 To swap audio into a phone video, line it up on your count, since knocks are easy to see
 in a waveform. On headphones, turn phone Bluetooth off so the earbuds stay with the computer.

@@ -1296,6 +1296,29 @@ def test_a_mic_take_the_band_could_not_reach_says_the_band_is_in_together_once(t
     assert doc["together"] is True and doc["band_twice"] is False
 
 
+@pytest.mark.parametrize("audio, rows, twice", [
+    ({"source": "direct"}, [], False),
+    ({"source": "direct"}, [{"bar": 0, "t_s": 0.0, "band_in_mic": True}], False),
+    ({"source": "room", "isolated": True}, [], False),
+    ({"source": "room", "isolated": True}, [{"bar": 0, "t_s": 0.0, "band_in_mic": False}], False),
+    ({"source": "room", "isolated": True}, [{"bar": 0, "t_s": 0.0, "band_in_mic": True}], True),
+    ({"source": "room"}, [], True),
+    ({}, [], True),
+])
+def test_together_warns_of_the_band_twice_only_where_the_mic_could_hear_it(tmp_path, audio, rows, twice):
+    """Direct and a headphones mic are the player alone; speakers, an unsaid mic, or a
+    headphones mic that heard the band anyway may hold the band too."""
+    from plume import record
+    folder = _two_track_take(tmp_path / "takes", "t", "direct")
+    (folder / "session.json").write_text(json.dumps({"seed": 1, "input": audio}))
+    (folder / "decisions.ndjson").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    doc = record.read_take(folder, fallback_seed=1, live=False)
+    assert doc["together"] is True and doc["band_twice"] is twice
+    library = gui.Library(roots=[tmp_path / "takes"])
+    assert library.take(library.id_of_folder(folder), live=set())["band_twice"] is twice
+    assert gui.band_may_be_twice(folder) is twice
+
+
 @pytest.mark.parametrize("source", ["direct", "room"])
 def test_a_live_take_has_no_together(tmp_path, source):
     from plume import record

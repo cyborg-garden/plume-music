@@ -672,6 +672,24 @@ def input_route(manifest) -> str:
     return source if source in ("direct", "room") else "unknown"
 
 
+def band_may_be_twice(manifest, rows) -> bool:
+    """True when ``human.wav`` may hold the band as well as the player, so a mix of the two
+    could have the band twice.
+
+    A plugged-in instrument is the player alone, and so is a mic the take says the band
+    could not reach (``input.isolated``, the band only in her headphones), until a row
+    says the take heard the band in it anyway (``band_in_mic``).  Speakers, or a take
+    that does not say, may have it.
+    """
+    if recorded_from(manifest) == "input":
+        return False
+    audio = manifest.get("input") if isinstance(manifest, dict) else None
+    # Read from the manifest, not input_route: a --midi take's file is still this mic.
+    if isinstance(audio, dict) and audio.get("source") == "room" and audio.get("isolated") is True:
+        return any(isinstance(r, dict) and r.get("band_in_mic") is True for r in rows)
+    return True
+
+
 def recorded_from(manifest) -> str:
     """What ``human.wav`` was recorded from.  Not :func:`input_route`: a ``--midi`` take
     listens to the keys, and the file is still whichever input was open."""
@@ -1309,6 +1327,7 @@ def _take_doc(rows, cue_log, take_dir, ending, manifest, seed, sizes, keep, live
     # The last one: a style picked as the band comes in replaces the one from the count.
     style_row = next((r for r in reversed(rows) if _style(r)), None)
     tap = bool(rows) and _entry(rows[0]) is not None
+    together = not live and sizes.get("human") is not None and sizes.get("machine") is not None
     band = _first(rows, lambda r: _entry(r) == "band")
     if unread:
         roast_empty = "This log is too big for me to read, so I have nothing on you."
@@ -1340,10 +1359,9 @@ def _take_doc(rows, cue_log, take_dir, ending, manifest, seed, sizes, keep, live
         "unread": unread,
         "route": route,
         "recorded_from": recorded_from(manifest),
-        # Both recordings as one.  A mic may have heard the band in the room too, so the
-        # bridge adds ``band_twice`` for the page to say so.
-        "together": (not live and sizes.get("human") is not None
-                     and sizes.get("machine") is not None),
+        # Both recordings as one, and whether the band could be in it twice.
+        "together": together,
+        "band_twice": together and band_may_be_twice(manifest, rows),
         "band_t_s": None if band is None else float(band["t_s"]),
         # Rows keep the player's clock. The band's recording runs this far ahead of it, or
         # None where the take does not say and the page has to draw both on one clock.

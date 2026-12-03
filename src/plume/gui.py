@@ -509,7 +509,6 @@ class Library:
         fallback = int(take_id[:8], 16)
         doc = record.read_take(path, fallback_seed=fallback, live=is_live)
         doc["id"] = take_id
-        doc["band_twice"] = bool(doc["together"]) and band_may_be_twice(path)
         home = str(Path.home())
         where = str(path)
         doc["where"] = "~" + where[len(home):] if where.startswith(home + os.sep) else where
@@ -1215,20 +1214,15 @@ def _something_inside(folder: Path) -> str | None:
 
 
 def band_may_be_twice(folder: Path) -> bool:
-    """True when a mix of this take may hold the band twice.
-
-    A plugged-in instrument is the player alone.  A mic is not, unless the take's
-    manifest says the band could not reach it: ``input.isolated`` being ``true``.
-    Nothing writes that yet, so today every mic take answers True.  It is read here,
-    in the place and under the name the manifest's ``input`` block would carry it, so
-    that a take which does say so is believed.  Anything else is a mic that could
-    hear the band.
-    """
-    manifest = record._read_json(Path(folder) / record.REC_MANIFEST) or {}
-    if record.recorded_from(manifest) == "input":
-        return False
-    audio = manifest.get("input")
-    return not (isinstance(audio, dict) and audio.get("isolated") is True)
+    """True when a mix of this take may hold the band twice: :func:`record.band_may_be_twice`
+    on the take's own files.  A log too big to read is taken as one that may say so."""
+    folder = Path(folder)
+    manifest = record._read_json(folder / record.REC_MANIFEST) or {}
+    try:
+        rows = record._read_ndjson(folder / record.REC_DECISIONS, keep=record._is_row) or []
+    except record._TooBig:
+        rows = [{"band_in_mic": True}]
+    return record.band_may_be_twice(manifest, rows)
 
 
 def _reveal(folder: Path, select: str | None) -> None:

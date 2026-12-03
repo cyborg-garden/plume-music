@@ -27,7 +27,10 @@ Downloads live on the GitHub Releases page once a release exists:
 
 Each download has a `.sha256` file next to it, if you want to check it.
 
-### Mac (Apple Silicon)
+### Mac
+
+Pick the `.dmg` for your Mac: `macos-arm64` for Apple Silicon (M1 or later),
+`macos-intel` for an Intel Mac. The Apple menu > **About This Mac** says which.
 
 1. Download the `.dmg` and open it.
 2. Drag **Plume** onto the **Applications** link in the same window.

@@ -1219,10 +1219,10 @@ def band_may_be_twice(folder: Path) -> bool:
     folder = Path(folder)
     manifest = record._read_json(folder / record.REC_MANIFEST) or {}
     try:
-        rows = record._read_ndjson(folder / record.REC_DECISIONS, keep=record._is_row) or []
+        rows, unread = record._read_ndjson(folder / record.REC_DECISIONS, keep=record._is_row) or [], False
     except record._TooBig:
-        rows = [{"band_in_mic": True}]
-    return record.band_may_be_twice(manifest, rows)
+        rows, unread = [], True
+    return record.band_may_be_twice(manifest, rows, unread)
 
 
 def _reveal(folder: Path, select: str | None) -> None:

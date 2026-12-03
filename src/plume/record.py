@@ -672,21 +672,22 @@ def input_route(manifest) -> str:
     return source if source in ("direct", "room") else "unknown"
 
 
-def band_may_be_twice(manifest, rows) -> bool:
+def band_may_be_twice(manifest, rows, unread: bool = False) -> bool:
     """True when ``human.wav`` may hold the band as well as the player, so a mix of the two
     could have the band twice.
 
     A plugged-in instrument is the player alone, and so is a mic the take says the band
     could not reach (``input.isolated``, the band only in her headphones), until a row
-    says the take heard the band in it anyway (``band_in_mic``).  Speakers, or a take
-    that does not say, may have it.
+    says the take heard the band in it anyway (``band_in_mic``, the recorder's own
+    decision, carried on every row from then on).  Speakers, a take that does not say,
+    or a log too big to read (``unread``) may have it.
     """
     if recorded_from(manifest) == "input":
         return False
     audio = manifest.get("input") if isinstance(manifest, dict) else None
     # Read from the manifest, not input_route: a --midi take's file is still this mic.
     if isinstance(audio, dict) and audio.get("source") == "room" and audio.get("isolated") is True:
-        return any(isinstance(r, dict) and r.get("band_in_mic") is True for r in rows)
+        return unread or any(isinstance(r, dict) and r.get("band_in_mic") for r in rows)
     return True
 
 
@@ -1361,7 +1362,7 @@ def _take_doc(rows, cue_log, take_dir, ending, manifest, seed, sizes, keep, live
         "recorded_from": recorded_from(manifest),
         # Both recordings as one, and whether the band could be in it twice.
         "together": together,
-        "band_twice": together and band_may_be_twice(manifest, rows),
+        "band_twice": together and band_may_be_twice(manifest, rows, unread),
         "band_t_s": None if band is None else float(band["t_s"]),
         # Rows keep the player's clock. The band's recording runs this far ahead of it, or
         # None where the take does not say and the page has to draw both on one clock.

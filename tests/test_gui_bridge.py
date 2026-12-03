@@ -1296,12 +1296,19 @@ def test_a_mic_take_the_band_could_not_reach_says_the_band_is_in_together_once(t
     assert doc["together"] is True and doc["band_twice"] is False
 
 
+from plume.realtime import _band_in_mic_doc
+
+#: A row as the recorder writes it once the band is heard in a headphones mic, and one before.
+HEARD_IN_MIC = {"bar": 4, "t_s": 8.0, "band_in_mic": _band_in_mic_doc(4, 0.31)}
+NOT_YET = {"bar": 0, "t_s": 0.0, "band_in_mic": None}
+
+
 @pytest.mark.parametrize("audio, rows, twice", [
     ({"source": "direct"}, [], False),
-    ({"source": "direct"}, [{"bar": 0, "t_s": 0.0, "band_in_mic": True}], False),
+    ({"source": "direct"}, [NOT_YET, HEARD_IN_MIC], False),
     ({"source": "room", "isolated": True}, [], False),
-    ({"source": "room", "isolated": True}, [{"bar": 0, "t_s": 0.0, "band_in_mic": False}], False),
-    ({"source": "room", "isolated": True}, [{"bar": 0, "t_s": 0.0, "band_in_mic": True}], True),
+    ({"source": "room", "isolated": True}, [NOT_YET], False),
+    ({"source": "room", "isolated": True}, [NOT_YET, HEARD_IN_MIC], True),
     ({"source": "room"}, [], True),
     ({}, [], True),
 ])
@@ -1317,6 +1324,18 @@ def test_together_warns_of_the_band_twice_only_where_the_mic_could_hear_it(tmp_p
     library = gui.Library(roots=[tmp_path / "takes"])
     assert library.take(library.id_of_folder(folder), live=set())["band_twice"] is twice
     assert gui.band_may_be_twice(folder) is twice
+
+
+def test_a_headphones_log_too_big_to_read_may_hold_the_band_twice(tmp_path, monkeypatch):
+    """Unread is unknown, and unknown is the cautious answer, the same from the take and from Show files."""
+    from plume import record
+    folder = _two_track_take(tmp_path / "takes", "t", "direct")
+    (folder / "session.json").write_text(json.dumps({"seed": 1, "input": {"source": "room", "isolated": True}}))
+    (folder / "decisions.ndjson").write_text(json.dumps(NOT_YET) + "\n" + "x" * 200)
+    monkeypatch.setattr(record, "MAX_LOG_BYTES", 100)
+    doc = record.read_take(folder, fallback_seed=1, live=False)
+    assert doc["unread"] is True and doc["band_twice"] is True
+    assert gui.band_may_be_twice(folder) is True
 
 
 @pytest.mark.parametrize("source", ["direct", "room"])

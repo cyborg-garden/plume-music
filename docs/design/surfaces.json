@@ -1,0 +1,46 @@
+{
+  "$comment": "What a person can do on each of Plume's three surfaces. The app window and the browser page show the same page, so they differ only where the page is told it runs as the app. Agent commands are the plume CLI a coding agent runs. has is yes, partial or no; partial and no say why in note. how names the page element id or the plume subcommand that does it. tests/test_surfaces.py holds this to the page and the CLI.",
+  "surfaces": ["app_window", "browser_page", "agent_cli"],
+  "features": {
+    "start": {
+      "app_window": {"has": "yes", "how": "start"},
+      "browser_page": {"has": "yes", "how": "start"},
+      "agent_cli": {"has": "yes", "how": "lead", "note": "Also plume jam. An agent starts a take only when the person asks: a take makes real sound."}
+    },
+    "stop": {
+      "app_window": {"has": "yes", "how": "live-stop"},
+      "browser_page": {"has": "yes", "how": "live-stop"},
+      "agent_cli": {"has": "yes", "how": "stop"}
+    },
+    "cue": {
+      "app_window": {"has": "yes", "how": "cue-buttons"},
+      "browser_page": {"has": "yes", "how": "cue-buttons"},
+      "agent_cli": {"has": "yes", "how": "cue"}
+    },
+    "name_a_take": {
+      "app_window": {"has": "yes", "how": "take-name"},
+      "browser_page": {"has": "yes", "how": "take-name"},
+      "agent_cli": {"has": "no", "note": "No command names or keeps a take. keep.json in the take's folder holds the name."}
+    },
+    "play_together": {
+      "app_window": {"has": "yes", "how": "listen-buttons"},
+      "browser_page": {"has": "yes", "how": "listen-buttons"},
+      "agent_cli": {"has": "no", "note": "No command plays a take back. An agent has no ears in the room."}
+    },
+    "save_mix": {
+      "app_window": {"has": "yes", "how": "show-files"},
+      "browser_page": {"has": "yes", "how": "show-files"},
+      "agent_cli": {"has": "no", "note": "No command writes a take's mix.wav. Show files on the page does."}
+    },
+    "daw_connectors": {
+      "app_window": {"has": "yes", "how": "midi-more"},
+      "browser_page": {"has": "yes", "how": "midi-more"},
+      "agent_cli": {"has": "yes", "how": "ableton", "note": "Also plume midi. Recording into Ableton Live runs only from the CLI: the page has no button for it."}
+    },
+    "quit": {
+      "app_window": {"has": "yes", "how": "quit", "note": "Also the app menu's Quit and closing the window."},
+      "browser_page": {"has": "partial", "how": "quit", "note": "Only when plume app opened the browser. A page from plume gui has no Quit; Ctrl-C in its terminal ends it."},
+      "agent_cli": {"has": "no", "note": "plume stop ends a take, not the app."}
+    }
+  }
+}

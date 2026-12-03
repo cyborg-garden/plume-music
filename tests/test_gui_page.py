@@ -162,11 +162,51 @@ def test_a_direct_take_starts_on_together_and_play_is_what_starts_it(tmp_path, d
 
 
 def test_a_take_with_no_together_offers_only_what_it_has(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=False)
     out = run_page(tmp_path, docs, """
         await page.open(ids.tap);
         return { together: !!$('listen-together'), human: !!$('listen-human'),
                  chosen: $('listen-human').getAttribute('aria-pressed') };""")
     assert out == {"together": False, "human": True, "chosen": "true"}
+
+
+TWICE = "Your mic may have heard the band too, so the band could be in it twice."
+
+
+def test_a_mic_take_offers_together_and_says_the_band_could_be_in_it_twice(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=True, recorded_from="mic")
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        const chosen = {{ hidden: $('listen-twice').hidden, text: $('listen-twice').textContent,
+                          label: $('listen-together').textContent }};
+        $('listen-play').click(); await page.settle();
+        const playing = {{ hidden: $('listen-twice').hidden, src: $('player').src }};
+        $('listen-machine').click(); await page.settle();
+        const band = $('listen-twice').hidden;
+        $('listen-together').click(); await page.settle();
+        return {{ chosen, playing, band, back: $('listen-twice').hidden }};""")
+    assert out["chosen"] == {"hidden": False, "text": TWICE, "label": "Together"}
+    assert out["playing"]["hidden"] is False and out["playing"]["src"].endswith(f"/audio/together?k={KEY}")
+    assert out["band"] is True and out["back"] is False
+
+
+def test_a_direct_take_says_nothing_about_the_band_twice(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=False, recorded_from="input")
+    out = run_page(tmp_path, docs, """
+        await page.open(ids.tap);
+        return { hidden: $('listen-twice').hidden, together: !!$('listen-together') };""")
+    assert out == {"hidden": True, "together": True}
+
+
+def test_the_twice_note_does_not_follow_to_a_take_without_together(tmp_path, docs):
+    docs["docs"][docs["ids"]["tap"]].update(together=True, band_twice=True, recorded_from="mic")
+    docs["docs"][docs["ids"]["other"]].update(together=False)
+    out = run_page(tmp_path, docs, """
+        await page.open(ids.tap);
+        await page.shelf();
+        await page.open(ids.other);
+        return $('listen-twice').hidden;""")
+    assert out is True
 
 
 def test_all_moments_and_the_log_row_sit_together_under_the_player():

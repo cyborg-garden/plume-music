@@ -1340,9 +1340,10 @@ def _take_doc(rows, cue_log, take_dir, ending, manifest, seed, sizes, keep, live
         "unread": unread,
         "route": route,
         "recorded_from": recorded_from(manifest),
-        # Only a direct input is the player alone. A mic may have heard the band in the room too.
-        "together": (recorded_from(manifest) == "input" and not live
-                     and sizes.get("human") is not None and sizes.get("machine") is not None),
+        # Both recordings as one.  A mic may have heard the band in the room too, so the
+        # bridge adds ``band_twice`` for the page to say so.
+        "together": (not live and sizes.get("human") is not None
+                     and sizes.get("machine") is not None),
         "band_t_s": None if band is None else float(band["t_s"]),
         # Rows keep the player's clock. The band's recording runs this far ahead of it, or
         # None where the take does not say and the page has to draw both on one clock.

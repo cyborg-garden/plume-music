@@ -509,6 +509,7 @@ class Library:
         fallback = int(take_id[:8], 16)
         doc = record.read_take(path, fallback_seed=fallback, live=is_live)
         doc["id"] = take_id
+        doc["band_twice"] = bool(doc["together"]) and band_may_be_twice(path)
         home = str(Path.home())
         where = str(path)
         doc["where"] = "~" + where[len(home):] if where.startswith(home + os.sep) else where

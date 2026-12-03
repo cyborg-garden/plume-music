@@ -287,6 +287,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; paddi
 #listen-play { min-width: 96px; height: 44px; padding: 0 22px; font-size: 16px; }
 #listen-seek { flex: 1 1 200px; min-width: 0; margin: 0; accent-color: var(--text); }
 #listen-time { font: 400 13px var(--mono); color: var(--secondary); white-space: nowrap; }
+#listen-twice { flex-basis: 100%; margin: 0; }
 /* A video for the take. One link and one switch; everything else shows only when it is needed. */
 #video { margin-top: 10px; font-size: 14px; color: var(--secondary); }
 #video-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }

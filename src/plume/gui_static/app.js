@@ -475,6 +475,8 @@ function drawPlayer() {
   Object.keys(S.trackButtons).forEach(function (track) {
     S.trackButtons[track].setAttribute('aria-pressed', track === S.track ? 'true' : 'false');
   });
+  /* The same caution Show files gives a saved mix, while Together is the one chosen. */
+  $('listen-twice').hidden = !(S.track === 'together' && S.take && S.take.band_twice === true);
   placePlayhead();
   if (S.audioOn && !S.frame) S.frame = requestAnimationFrame(followSound);
 }
@@ -498,6 +500,7 @@ function drawListen() {
   const names = { together: 'Together', human: t.recorded_from === 'input' ? 'Your input' : 'Your mic', machine: 'The band' };
   S.track = tracks[0] || null;
   S.trackButtons = {};
+  $('listen-twice').textContent = BAND_TWICE;
   tracks.forEach(function (track) {
     const b = document.createElement('button');
     b.type = 'button'; b.id = 'listen-' + track; b.textContent = names[track];
@@ -627,6 +630,7 @@ async function setKept(kept) {
     keepProblem(id, title, err.status === 401 ? lostWords(!!S.csrf).text : 'That was not saved. Can plume write in this take\'s folder?', 'Keep was not saved for ');
   }
 }
+const BAND_TWICE = 'Your mic may have heard the band too, so the band could be in it twice.';
 /* The take's folder, in the system's file manager. The bridge is told which take and nothing
    else: it opens that take's own folder, with you and the band saved there as one file. */
 function filesWords(doc) {
@@ -634,7 +638,7 @@ function filesWords(doc) {
   if (doc && doc.why === 'stale') return 'The mix.wav in this folder is an older one, and a new one could not be saved.';
   if (doc && doc.why === 'in_use') return 'mix.wav is open in another program, so it could not be updated. Close it there and try again.';
   if (!doc || doc.mix !== true) return 'No mix was saved for this take. Your recordings are in the folder.';
-  if (doc.band_twice === true) return 'Saved as mix.wav. Your mic may have heard the band too, so the band could be in it twice.';
+  if (doc.band_twice === true) return 'Saved as mix.wav. ' + BAND_TWICE;
   return '';
 }
 /* What Show files had to say, on the take it said it about and nowhere else. */

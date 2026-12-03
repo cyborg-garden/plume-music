@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,8 @@ from plume import cli, gui
 TABLE = Path(__file__).resolve().parent.parent / "docs" / "design" / "surfaces.json"
 STATIC = Path(gui.__file__).with_name("gui_static")
 SURFACES = ("app_window", "browser_page", "agent_cli")
-#: What the page offers today.  A feature added to the page is added here and to the table.
+#: The features the table must state.  A button added to the page fails
+#: test_every_button_on_the_page_is_in_the_table_or_says_why_not until it is placed.
 FEATURES = ("start", "stop", "cue", "name_a_take", "play_together", "save_mix", "daw_connectors", "quit")
 HAS = ("yes", "partial", "no")
 
@@ -99,6 +101,42 @@ def test_what_agents_are_said_to_have_is_a_plume_command(name):
     cell = _table()["features"][name]["agent_cli"]
     if cell["has"] != "no":
         assert cell["how"] in _verbs(), f"{name}: no plume {cell['how']}"
+
+
+def _buttons() -> set[str]:
+    return set(re.findall(r'<button id="([a-z-]+)"', (STATIC / "index.html").read_text()))
+
+
+def _feature_controls(table: dict) -> set[str]:
+    out = set()
+    for row in table["features"].values():
+        for surface in ("app_window", "browser_page"):
+            cell = row[surface]
+            if cell["has"] != "no":
+                out.add(cell["how"])
+                out.update(cell.get("controls", ()))
+    return out
+
+
+def test_every_button_on_the_page_is_in_the_table_or_says_why_not():
+    """A new button fails here until it is a feature's control or listed with a reason."""
+    table = _table()
+    other = table["other_controls"]
+    assert all(isinstance(why, str) and why for why in other.values())
+    assert _buttons() - _feature_controls(table) - set(other) == set()
+
+
+def test_what_the_table_names_is_on_the_page():
+    table = _table()
+    page = (STATIC / "index.html").read_text()
+    for element_id in _feature_controls(table) | set(table["other_controls"]):
+        assert f'id="{element_id}"' in page, element_id
+
+
+def test_a_new_button_left_out_of_the_table_fails():
+    table = _table()
+    del table["other_controls"]["roast-toggle"]
+    assert _buttons() - _feature_controls(table) - set(table["other_controls"]) == {"roast-toggle"}
 
 
 def test_quit_is_on_the_page_only_when_it_runs_as_the_app():

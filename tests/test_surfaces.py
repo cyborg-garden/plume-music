@@ -103,8 +103,73 @@ def test_what_agents_are_said_to_have_is_a_plume_command(name):
         assert cell["how"] in _verbs(), f"{name}: no plume {cell['how']}"
 
 
+def _button_ids(html: str) -> set[str]:
+    """The id of every button tag, wherever in the tag it sits.  A button with no id is
+    named "<no id>", so it cannot slip past the table either."""
+    out = set()
+    for attrs in re.findall(r"<button\b([^>]*)>", html):
+        found = re.search(r'\sid="([^"]+)"', attrs)
+        out.add(found.group(1) if found else "<no id>")
+    return out
+
+
 def _buttons() -> set[str]:
-    return set(re.findall(r'<button id="([a-z-]+)"', (STATIC / "index.html").read_text()))
+    return _button_ids((STATIC / "index.html").read_text())
+
+
+def test_a_button_is_found_wherever_its_id_sits():
+    html = '<button type="button" id="later">x</button><button id="first">y</button><button class="z">w</button>'
+    assert _button_ids(html) == {"later", "first", "<no id>"}
+
+
+def _made_buttons_in(text: str) -> list[str]:
+    """Each button a script makes, named by the start of the id it is given, or by .class
+    when it gets no id.  An id that is not a quoted start is named by its expression."""
+    out = []
+    makes = list(re.finditer(r"\b(\w+) = document\.createElement\('button'\)", text))
+    for i, make in enumerate(makes):
+        var = re.escape(make.group(1))
+        end = makes[i + 1].start() if i + 1 < len(makes) else len(text)
+        body = text[make.end():min(end, make.end() + 600)]
+        given = re.search(rf"\b{var}\.id = ([^;]+);", body)
+        klass = re.search(rf"\b{var}\.className = '([^' ]+)", body)
+        if given:
+            quoted = re.match(r"'([^']*)'", given.group(1).strip())
+            out.append(quoted.group(1) if quoted else given.group(1).strip())
+        else:
+            out.append("." + klass.group(1) if klass else "<no id or class>")
+    return out
+
+
+def _made_buttons() -> list[str]:
+    return [name for path in sorted(STATIC.glob("*.js")) for name in _made_buttons_in(path.read_text())]
+
+
+def test_every_button_a_script_makes_is_in_the_table_or_says_why_not():
+    """The page's scripts make buttons too (Together, your mic and the band are three).  Each
+    kind is a feature's control or listed with a reason, so a new one cannot skip the table."""
+    made = _table()["made_buttons"]
+    assert set(_made_buttons()) == set(made)
+    for name, what in made.items():
+        assert isinstance(what, str) and what, name
+        if what in FEATURES:
+            row = _table()["features"][what]
+            assert all(row[s]["has"] != "no" for s in ("app_window", "browser_page")), name
+
+
+def test_the_buttons_that_choose_what_to_hear_belong_to_play_together():
+    app = (STATIC / "app.js").read_text()
+    assert _table()["made_buttons"]["listen-"] == "play_together"
+    assert "b.id = 'listen-' + track;" in app and "wrap = $('listen-buttons')" in app
+    assert re.search(r"names = \{ together: 'Together', human: .*machine: 'The band' \}", app)
+
+
+def test_a_new_made_button_left_out_of_the_table_fails():
+    js = "const b = document.createElement('button');\n  b.type = 'button'; b.id = 'fresh-' + x;"
+    assert _made_buttons_in(js) == ["fresh-"]
+    js = "const q = document.createElement('button');\n  q.className = 'quiet big';"
+    assert _made_buttons_in(js) == [".quiet"]
+    assert "fresh-" not in _table()["made_buttons"]
 
 
 def _feature_controls(table: dict) -> set[str]:

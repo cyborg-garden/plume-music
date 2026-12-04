@@ -56,6 +56,45 @@ export const DAWS = [
   ], during: { title: 'Set up your DAW', from: 2 } }
 ];
 
+/* What Plume can do with each DAW, said for every DAW so none is better or worse by luck.
+   tests/test_daws.py fails when a DAW leaves one unsaid, and checks each yes against the code.
+   has is yes, partial or no. A yes or partial says how; a partial or no says why in note, in
+   plain words, and the page shows those notes under the DAW's steps (dawGaps).
+     record       can Plume start the DAW's recording?
+     sounds       can Plume switch a part's sound in the DAW?
+     track_names  does Plume find the DAW's tracks by name?
+     agent_steps  does the coding agent's message have steps for this DAW? */
+export const DAW_CAPABILITIES = ['record', 'sounds', 'track_names', 'agent_steps'];
+
+export const DAW_CAN = {
+  ableton: {
+    record: { has: 'yes', how: 'plume ableton start', note: 'Your coding agent starts it. The page has no button for it yet.' },
+    sounds: { has: 'no', note: 'Plume cannot switch sounds in Live yet. You choose each track\'s instrument.' },
+    track_names: { has: 'yes', how: ABLETON_TRACKS.join(', ') },
+    agent_steps: { has: 'yes', how: 'plume ableton' }
+  },
+  logic: {
+    record: { has: 'no', note: 'Plume cannot start recording in Logic. You press record in Logic.' },
+    sounds: { has: 'no', note: 'Plume cannot switch sounds in Logic yet. You choose each track\'s instrument.' },
+    track_names: { has: 'no', note: 'Track names do not matter in Logic. Each track listens on its part\'s channel.' },
+    agent_steps: { has: 'no', note: 'Your coding agent has no Logic steps. It can still steer the band.' }
+  },
+  other: {
+    record: { has: 'no', note: 'Plume cannot start recording in your DAW. You press record there.' },
+    sounds: { has: 'no', note: 'Plume cannot switch sounds in your DAW. You choose each track\'s instrument.' },
+    track_names: { has: 'no', note: 'Track names do not matter. Each track listens on its part\'s channel.' },
+    agent_steps: { has: 'no', note: 'Your coding agent has no steps for your DAW. It can still steer the band.' }
+  }
+};
+
+/* The page's plain words for what Plume cannot do with a DAW, in the table's order. */
+export function dawGaps(dawId) {
+  const can = Object.prototype.hasOwnProperty.call(DAW_CAN, dawId) ? DAW_CAN[dawId] : null;
+  if (!can) return [];
+  return DAW_CAPABILITIES.filter(function (c) { return can[c] && can[c].has !== 'yes'; })
+    .map(function (c) { return can[c].note; });
+}
+
 /* What the take's screen shows for a DAW: a title, the number its list starts at, and the steps.
    Steps numbered from "from" are the DAW's own steps from there on; from 0 means its own list. */
 export function dawDuring(dawId) {

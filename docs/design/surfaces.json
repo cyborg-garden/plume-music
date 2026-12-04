@@ -1,5 +1,5 @@
 {
-  "$comment": "What a person can do on each of Plume's three surfaces. The app window and the browser page show the same page, so they differ only where the page is told it runs as the app. Agent commands are the plume CLI a coding agent runs. has is yes, partial or no; partial and no say why in note. how names the page element id or the plume subcommand that does it. tests/test_surfaces.py holds this to the page and the CLI. Every button on the page is either a feature's control (how, or controls for more) or listed in other_controls with why it is not in the table, so a new button cannot skip it.",
+  "$comment": "What a person can do on each of Plume's three surfaces. The app window and the browser page show the same page, so they differ only where the page is told it runs as the app. Agent commands are the plume CLI a coding agent runs. has is yes, partial or no; partial and no say why in note. how names the page element id or the plume subcommand that does it. tests/test_surfaces.py holds this to the page and the CLI. Every button on the page is either a feature's control (how, or controls for more) or listed in other_controls with why it is not in the table, so a new button cannot skip it. Buttons the page's scripts make are in made_buttons, by the start of the id they are given (or .class for one with no id): each names the feature it is a control of, or says why it is not in the table.",
   "surfaces": [
     "app_window",
     "browser_page",
@@ -181,5 +181,14 @@
     "video-listen": "A take's video: not yet in this table.",
     "video-save": "A take's video: not yet in this table.",
     "video-stop": "A take's video: not yet in this table."
+  },
+  "made_buttons": {
+    "listen-": "play_together",
+    "e.id": "The moments on a take's strip: not yet in this table.",
+    "evl-": "The same moments, as a list: not yet in this table.",
+    "roast-": "Goes to a bar from the take's notes: not yet in this table.",
+    "shelf-": "Opens a take from the shelf: moves between the page's screens.",
+    "setup-": "Setting up the input: not yet in this table.",
+    ".textlink": "Links to a guide page, and other inputs to try while setting up: moves between the page's screens, or sets up the input."
   }
 }

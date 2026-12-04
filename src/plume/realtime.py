@@ -59,6 +59,7 @@ from .listen.features import HOP, RMS_FLOOR_DB, WIN, Frame  # noqa: F401 (Frame:
 # plans sim's unlocked tick selects or the twins diverge on which bars exist.
 from .sim import SILENCE_REL_DB, _SOUNDING_STATES
 from .inputguard import InputGuard
+from .tuning import TuningWatch
 from .sender import clean_sender
 from .inputfx import InputFx, LABELS as SOUND_LABELS, added_latency_ms
 
@@ -2584,6 +2585,20 @@ class XrunTally:
         return doc
 
 
+#: A band block this quiet is silence: a mic then hears only her.
+TUNING_BAND_QUIET = 1e-3
+
+
+def heed_tuning(tuning, x, m, *, hers: bool, waiting: bool) -> None:
+    """Analysis thread: her tuning, read only from input that is hers alone.  ``hers``:
+    the band cannot reach this input; otherwise only while the band is silent."""
+    try:
+        alone = hers or (m.size > 0 and float(np.max(np.abs(m))) < TUNING_BAND_QUIET)
+        tuning.feed(x, hers=alone, waiting=waiting)
+    except Exception:  # noqa: BLE001 - a look at her tuning must never stop the band
+        return
+
+
 def heed_input(guard, x, ending: bool = False, counting: bool = False) -> None:
     """Analysis thread: look at her input, and say a fault once where a terminal sees it.
 
@@ -3075,6 +3090,7 @@ def jam(*, style: str, seed: int, params, device: str | None = None,
         """One decision -> the live log, flushed (v1.3)."""
         n_decisions[0] += 1
         doc.setdefault("input_fault", guard.fault)   # buzzing, overloading or dead
+        doc.setdefault("input_fixed", guard.overload_fixed)
         for k, v in xrun_tally.row().items():        # the stream's health since the
             doc.setdefault(k, v)                     # row before
         if band_in_mic is not None and band_in_mic.latched and band_in_mic_doc[0] is None:
@@ -5562,6 +5578,9 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
     # still kept off the speakers if it buzzes, but nothing is said of it.
     guard = InputGuard(SR, notices=midi_port is None)
     guard_slot = guard.slot
+    # Her instrument against standard pitch, for a line on the live page only: the band
+    # never retunes to her (plume.tuning).  A MIDI take has no tuning to read.
+    tuning = TuningWatch(SR) if midi_port is None else None
     input_fx = _input_sound(sound, monitor, None if detect else style)
     # Read now, for the take's record: a cue can change her sound the moment the socket
     # listens, which is before the record is opened.
@@ -5702,10 +5721,13 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
             read_samples += n
             # A count is knocked loud on purpose, and four clear knocks land it while
             # she is still knocking the rest: until the first bar it is all the count.
-            heed_input(guard, x, ending.is_set() or stop.is_set(),
-                       counting=tap_start and (tap_detector is not None
-                                               or song_start[0] <= 0.0
-                                               or heard_samples / SR < song_start[0]))
+            counting = tap_start and (tap_detector is not None
+                                      or song_start[0] <= 0.0
+                                      or heard_samples / SR < song_start[0])
+            heed_input(guard, x, ending.is_set() or stop.is_set(), counting=counting)
+            if tuning is not None:
+                heed_tuning(tuning, x, m, hers=hears_only_her,
+                            waiting=song_start[0] <= 0.0 or heard_samples / SR < song_start[0])
             heard_samples += n
             v = None if voice_ring is None else voice_ring.read(n)
             if recorder is not None:
@@ -6192,6 +6214,14 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
                                 else round(offset_ms, 2)),
             "cue_effects": cue_notes or None,
             "input_fault": guard.fault,
+            # A standing overload with none for a while: the page says it is fixed.
+            "input_fixed": guard.overload_fixed,
+            # Her offset from standard pitch while the page should say it, and the
+            # reading behind it (plume.tuning).  Never acted on.
+            "tuning_cents": (None if tuning is None or tuning.cents is None
+                             else round(tuning.cents)),
+            "tuning_measured": (None if tuning is None or tuning.measured is None
+                                else round(tuning.measured, 1)),
             # This bar's over/underruns, callback timing and full-scale input.
             **xrun_tally.row(),
         }

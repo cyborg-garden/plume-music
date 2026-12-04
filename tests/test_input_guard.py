@@ -577,7 +577,8 @@ def test_the_live_page_says_the_fault_while_the_band_plays():
         return SimpleNamespace(phase="playing", row={"bar": 9, "input_fault": fault})
     assert guitake.TakeRunner._hint(take("buzz"), 0.0) == BUZZ_LINE
     assert guitake.TakeRunner._hint(take("silent"), 0.0) == SILENT_LINE
-    assert guitake.TakeRunner._hint(take("overload"), 0.0) == OVERLOAD_LINE
+    assert guitake.TakeRunner._hint(take("overload"), 0.0) == inputguard.OVERLOAD_MIC_LINE, \
+        "with no input known, the line that is true of any input's level"
     assert guitake.TakeRunner._hint(take(None), 0.0) is None
     assert "input_fault" in guitake._ROW_FIELDS
 

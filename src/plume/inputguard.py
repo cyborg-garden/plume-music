@@ -43,6 +43,9 @@ The tests:
   she is told once OVERLOAD_SAY slots within OVERLOAD_WINDOW_S held such a hop: one
   stray thump or hot strum fills one or two.  It stays said until OVERLOAD_CLEAR_S
   have passed with none, so it cannot flap, and what it had counted goes with it.
+  Once OVERLOAD_FIXED_S pass with none, it still stands but reads as fixed
+  (``overload_fixed``): the live page stops telling her to turn down a gain she has
+  already turned down, and says the level is fine now.
 
   Two different things do this (a gain set too hot for how she plays, and knocks or
   a crackling connection over quiet playing), and from the signal alone they cannot
@@ -125,6 +128,10 @@ FULL_SLOT_S = 0.5
 OVERLOAD_SAY = 3
 OVERLOAD_WINDOW_S = 60.0
 OVERLOAD_CLEAR_S = 30.0
+#: Without one this long, a standing overload reads as fixed on the live page: longer
+#: than the gaps between her hot strums (four seconds, measured), far shorter than
+#: OVERLOAD_CLEAR_S.
+OVERLOAD_FIXED_S = 6.0
 #: After a count-in ends, its last knock may still be ringing.
 COUNT_GRACE_S = 0.5
 #: The log's guess at the cause looks this far either side of a full-scale slot.  It
@@ -140,6 +147,20 @@ SILENT_LINE = "No sound from your input for a while."
 OVERLOAD_LINE = ("Your input is overloading. Turn its gain down a little. "
                  "If it is only pops or bumps, check your cable.")
 LINES = {"buzz": BUZZ_LINE, "silent": SILENT_LINE, "overload": OVERLOAD_LINE}
+#: The live page knows what the input is, so it names the one control to turn: the
+#: gain knob on an interface, the system's input level for a mic.
+OVERLOAD_DIRECT_LINE = ("Your input is too loud and distorting. Turn the gain knob on "
+                        "your interface down. If it is only pops or bumps, check your cable.")
+OVERLOAD_MIC_LINE = ("Your mic is too loud and distorting. Turn the input level down "
+                     "in your computer's sound settings.")
+OVERLOAD_FIXED_LINE = "Your input level is fine now."
+
+
+def overload_line(mode: str | None, fixed: bool = False) -> str:
+    """The live page's overload line for an input in ``mode`` ("direct" or "room")."""
+    if fixed:
+        return OVERLOAD_FIXED_LINE
+    return OVERLOAD_DIRECT_LINE if mode == "direct" else OVERLOAD_MIC_LINE
 
 
 def monitor_slot() -> np.ndarray:
@@ -262,6 +283,12 @@ class InputGuard:
             return None
         return ("buzz" if self.buzz else "overload" if self.overload
                 else "silent" if self.silent else None)
+
+    @property
+    def overload_fixed(self) -> bool:
+        """An overload still standing, with none for OVERLOAD_FIXED_S: fixed, for the page."""
+        return (self.fault == "overload"
+                and (self._hops - self._last_full_hop) * HOP_S >= OVERLOAD_FIXED_S)
 
     def feed(self, x) -> str | None:
         """Look at more input.  Returns a line to say, the first time a fault is

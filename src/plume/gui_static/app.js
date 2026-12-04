@@ -837,8 +837,10 @@ async function rename(id, name) {
     if (turn !== S.nameTurn[id] || !S.take || S.take.id !== id) return;
     S.take.name = doc.name;
     refreshHead();
-    /* Only beside the words that were saved: anything typed since is not on disk yet. */
-    if (showing(id) && S.nameFor === id && $('take-name').value === name) nameSaved(true);
+    /* Only beside the words that were saved: anything typed since is not on disk yet. The
+       bridge trims the name, and an unfocused box has just been redrawn with the trimmed one. */
+    const shown = $('take-name').value;
+    if (showing(id) && S.nameFor === id && (shown === name || shown === doc.name)) nameSaved(true);
   } catch (err) {
     if (turn !== S.nameTurn[id]) return;
     keepProblem(id, title, 'That name was not saved.', 'The name was not saved for ');

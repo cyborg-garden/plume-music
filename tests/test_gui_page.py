@@ -325,6 +325,18 @@ def test_a_name_saved_normally_still_saves(tmp_path, docs):
 SAVED = "{hidden: $('name-saved').hidden, text: $('name-saved').textContent}"
 
 
+def test_a_name_the_bridge_trims_still_says_saved(tmp_path, docs):
+    """The bridge trims spaces, and the box, once left, is redrawn with the trimmed name."""
+    out = run_page(tmp_path, docs, f"""
+        await page.open(ids.tap);
+        page.replies.rename = [200, {{ kept: true, name: 'spaced name' }}];
+        page.type('  spaced name  ');
+        $('record').focus();
+        await page.settle();
+        return {{ saved: {SAVED}, box: $('take-name').value }};""")
+    assert out == {"saved": {"hidden": False, "text": "Saved"}, "box": "spaced name"}
+
+
 def test_a_saved_name_says_saved_beside_the_box(tmp_path, docs):
     out = run_page(tmp_path, docs, f"""
         await page.open(ids.tap);

@@ -64,3 +64,14 @@ def test_melody_stays_in_key_and_register(style, tonic, mode):
         for bar, chord, m in _lead_pitches(style, key, chords, bars=32, seed=seed):
             assert m % 12 in pcs, f"{style} {key} bar {bar} {chord}: midi {m}"
             assert low <= m <= high, f"{style} {key} bar {bar}: midi {m} outside register"
+
+
+def test_lofi_lead_moves_over_a_one_chord_vamp():
+    """2026-12-04 take, lofi in D major over Dmaj7 and Dmaj9: the lead played C#5
+    on every hit for 40 s.  lofi had no motifs, so the live lead fell back to the
+    top of the chord, one pitch per chord.  Its phrase has to move."""
+    assert load_style("lofi").get("melody", {}).get("motifs"), "lofi needs a motif melody"
+    for density in (0.4, 0.8):
+        pitches = {m for _, _, m in _lead_pitches("lofi", "D major", ["Dmaj7", "Dmaj9"],
+                                                  bars=8, density=density)}
+        assert len(pitches) >= 3, f"density {density}: only {sorted(pitches)}"

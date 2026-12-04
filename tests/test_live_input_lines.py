@@ -65,12 +65,20 @@ def test_the_bridge_passes_the_new_row_fields_to_the_page():
 
 @pytest.mark.parametrize("cents,size,way,turn", [(18, "a fifth", "sharp", "down"),
                                                  (27, "a third", "sharp", "down"),
-                                                 (-35, "a third", "flat", "up"),
-                                                 (46, "half a semitone", "sharp", "down")])
+                                                 (-35, "a third", "flat", "up")])
 def test_the_tuning_words(cents, size, way, turn):
     line = tuning_line(cents)
     assert size in line and way in line and f"Tune {turn}" in line
     assert len(line) <= 80
+
+
+@pytest.mark.parametrize("cents", [40, -40, 46, -49])
+def test_far_out_gives_no_direction(cents):
+    """Near half a semitone a reading wraps (60 sharp reads as 40 flat), so no way to
+    turn is said that could be the wrong one."""
+    line = tuning_line(cents)
+    assert "far out of tune" in line
+    assert not any(w in line for w in ("sharp", "flat", "Tune up", "Tune down"))
 
 
 # ------------------------------------------------------------------ the overload, early and fixed
@@ -228,6 +236,51 @@ def test_a_mic_is_read_only_while_the_band_is_silent():
         realtime.heed_tuning(w, x[i:i + 2048], np.zeros(2048, np.float32), hers=False,
                              waiting=False)
     assert w.cents is not None
+
+
+def _hum(seconds, base, level_db=-30.0):
+    """Mains hum with its low harmonics: a grounding fault, no note played."""
+    t = np.arange(int(seconds * SR)) / SR
+    x = sum(np.sin(2 * np.pi * base * k * t) / k for k in range(1, 8))
+    return (x / np.max(np.abs(x)) * 10.0 ** (level_db / 20.0)).astype(np.float32)
+
+
+@pytest.mark.parametrize("base", [50.0, 60.0])
+def test_hum_alone_is_not_read_as_her_tuning(base):
+    w, _ = _watch(_hum(20.0, base))
+    assert w.cents is None and w.measured is None
+
+
+@pytest.mark.parametrize("base", [50.0, 60.0])
+def test_hum_under_an_in_tune_instrument_says_nothing(base):
+    w, _ = _watch((_tune(20.0, 0.0) + _hum(20.0, base, -20.0)).astype(np.float32))
+    assert w.cents is None
+    assert w.measured is not None and abs(w.measured) <= 6.0
+
+
+def test_nothing_read_while_the_input_buzzes_shows_later():
+    w = TuningWatch(SR)
+    x = _tune(16.0, 30.0)
+    for i in range(0, len(x), 2048):
+        w.feed(x[i:i + 2048], buzz=True)
+    assert w.cents is None
+    x = _tune(3.0, 30.0, seed=1)
+    for i in range(0, len(x), 2048):
+        w.feed(x[i:i + 2048])
+    assert w.cents is None, "too little since the buzz to say anything"
+
+
+def test_the_line_leaves_on_its_own_in_a_take_without_a_count(tmp_path, monkeypatch,
+                                                               plume_registry):
+    """A take started without --tap-start: its first bar must start the line's time."""
+    monkeypatch.setattr(tuning, "MIN_LOOKS", 10)
+    monkeypatch.setattr(tuning, "MIN_SPAN_S", 0.5)
+    monkeypatch.setattr(tuning, "SHOW_S", 3.0)
+    rows = _live_rows(tmp_path, monkeypatch, _lead, _tune(9.0, 30.0), direct=True)
+    said = [r["tuning_cents"] for r in rows]
+    assert any(c is not None for c in said), [(r["tuning_cents"], r["tuning_measured"]) for r in rows]
+    first = next(i for i, c in enumerate(said) if c is not None)
+    assert said[-1] is None and first < len(said) - 1, said
 
 
 # ------------------------------------------------------------------ the band stays at standard pitch

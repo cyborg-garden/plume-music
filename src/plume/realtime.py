@@ -2589,12 +2589,13 @@ class XrunTally:
 TUNING_BAND_QUIET = 1e-3
 
 
-def heed_tuning(tuning, x, m, *, hers: bool, waiting: bool) -> None:
+def heed_tuning(tuning, x, m, *, hers: bool, waiting: bool, buzz: bool = False) -> None:
     """Analysis thread: her tuning, read only from input that is hers alone.  ``hers``:
-    the band cannot reach this input; otherwise only while the band is silent."""
+    the band cannot reach this input; otherwise only while the band is silent.
+    ``waiting``: no bar logged yet.  ``buzz``: the input guard hears a buzz."""
     try:
         alone = hers or (m.size > 0 and float(np.max(np.abs(m))) < TUNING_BAND_QUIET)
-        tuning.feed(x, hers=alone, waiting=waiting)
+        tuning.feed(x, hers=alone, waiting=waiting, buzz=buzz)
     except Exception:  # noqa: BLE001 - a look at her tuning must never stop the band
         return
 
@@ -5581,6 +5582,7 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
     # Her instrument against standard pitch, for a line on the live page only: the band
     # never retunes to her (plume.tuning).  A MIDI take has no tuning to read.
     tuning = TuningWatch(SR) if midi_port is None else None
+    bars_logged = [False]         # the page shows rows, so the line's time starts here
     input_fx = _input_sound(sound, monitor, None if detect else style)
     # Read now, for the take's record: a cue can change her sound the moment the socket
     # listens, which is before the record is opened.
@@ -5726,8 +5728,10 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
                                       or heard_samples / SR < song_start[0])
             heed_input(guard, x, ending.is_set() or stop.is_set(), counting=counting)
             if tuning is not None:
-                heed_tuning(tuning, x, m, hers=hears_only_her,
-                            waiting=song_start[0] <= 0.0 or heard_samples / SR < song_start[0])
+                # Its time on the page starts with the first logged bar, the page's
+                # first row, with or without a count.
+                heed_tuning(tuning, x, m, hers=hears_only_her, waiting=not bars_logged[0],
+                            buzz=guard.buzz)
             heard_samples += n
             v = None if voice_ring is None else voice_ring.read(n)
             if recorder is not None:
@@ -6292,6 +6296,7 @@ def lead(*, session=None, prompt: str | None = None, style: str = "lofi",
             doc["band_in_mic"] = band_in_mic_doc[0]
         last_decision["d"] = doc
         n_decisions[0] += 1
+        bars_logged[0] = True
         if recorder is not None:
             recorder.decision(doc)
         if form.action == "end":

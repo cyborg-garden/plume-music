@@ -17,6 +17,13 @@ Upper partials that sit off the tempered grid (the fifth harmonic is 14 cents fl
 the seventh 31) are rarely among the loudest few, and a look whose peaks disagree
 with each other is dropped.
 
+Mains hum is not her.  Its lines sit on 50 or 60 Hz and their multiples, which land
+between the tempered notes (50 Hz is +49 cents off G1), so a peak within MAINS_TOL_HZ
+of a line of either grid is never read.  A look also needs a note she played: a
+rise of RISE_DB in the last LOOK_S within NOTE_S, which a steady hum never makes.
+While the input guard says the input buzzes nothing is read, and what was pooled
+before it is dropped, so a reading of the buzz cannot be said once it stops.
+
 When it is said.  Only from what is hers: never on a MIDI take, and on a mic only
 while the band is silent or she has said it is only in her headphones.  The looks
 of the last WINDOW_S of her playing are pooled; once there are at least MIN_LOOKS of
@@ -47,6 +54,20 @@ PEAK_RANGE_DB = 20.0
 PLAYING_DB = -45.0
 #: ... and its peaks agree: the length of their mean direction round the circle.
 AGREE = 0.8
+#: A peak this close to a line of a 50 or 60 Hz grid is hum, not hers.
+MAINS_BASES_HZ = (50.0, 60.0)
+MAINS_TOL_HZ = 2.0
+#: Hum's lines are read as hum up to here; above it they are faint and her partials
+#: are packed too close to the grids to give any up.
+MAINS_TOP_HZ = 600.0
+#: A look counts within NOTE_S of a rise of RISE_DB (the newest LOOK_S against the
+#: quietest of the RISE_LOOKS before it): she struck a note.
+RISE_DB = 4.0
+RISE_LOOKS = 4
+NOTE_S = 2.0
+#: Past this far a reading may have wrapped (60 sharp reads as 40 flat), so no way
+#: to turn is said.
+FAR_CENTS = 38.0
 #: Pooling: looks from the last WINDOW_S of her playing.
 WINDOW_S = 12.0
 MIN_LOOKS = 80
@@ -66,9 +87,8 @@ def tuning_line(cents: float) -> str:
     off = abs(cents)
     way = "sharp" if cents > 0 else "flat"
     turn = "down" if cents > 0 else "up"
-    if off >= 42.0:
-        return (f"You're about half a semitone {way}. "
-                f"Tune {turn} to standard pitch, A 440.")
+    if off >= FAR_CENTS:
+        return "You're far out of tune. Check your tuning against A 440."
     # Three sizes, not a cent count: she turns a peg by ear, and "a third" against "a
     # quarter" would change nothing she does.
     size = "a third" if off >= 24.0 else "a fifth"
@@ -98,13 +118,20 @@ class TuningWatch:
         #: The pooled reading, once there is one: for the log.
         self.measured: float | None = None
         self._shown = 0.0                # seconds it has stood since the first bar
+        self._levels: collections.deque = collections.deque(maxlen=RISE_LOOKS)
+        self._rise_t = -math.inf         # when she last struck a note
         self._done = False               # said and gone: never again this take
 
-    def feed(self, x, hers: bool = True, waiting: bool = False) -> None:
+    def feed(self, x, hers: bool = True, waiting: bool = False, buzz: bool = False) -> None:
         """More of her input.  ``hers``: nothing but her is in it right now.
-        ``waiting``: no bar yet, so the page is not showing the line."""
+        ``waiting``: no bar yet, so the page is not showing the line.  ``buzz``: the
+        input guard hears a buzz."""
         if self._done:
             return
+        if buzz:
+            self._looks.clear()
+            self._rise_t = -math.inf
+            hers = False
         x = np.asarray(x, dtype=np.float64).reshape(-1)
         i = 0
         while i < x.size:
@@ -126,6 +153,13 @@ class TuningWatch:
 
     def _look(self) -> None:
         w = self._buf
+        tail = w[-self.hop:]
+        now_db = 10.0 * math.log10(float(np.dot(tail, tail)) / tail.size + 1e-12)
+        if self._levels and now_db - min(self._levels) >= RISE_DB:
+            self._rise_t = self._t
+        self._levels.append(now_db)
+        if self._t - self._rise_t > NOTE_S:
+            return
         if 10.0 * math.log10(float(np.dot(w, w)) / w.size + 1e-12) < PLAYING_DB:
             return
         mag = np.abs(np.fft.rfft(w * self._win))[self._lo - 1:self._hi + 1]
@@ -133,15 +167,20 @@ class TuningWatch:
         mid = db[1:-1]
         peak = (mid > db[:-2]) & (mid >= db[2:])
         idx = np.nonzero(peak)[0]
-        if idx.size == 0:
-            return
-        top = float(mid[idx].max())
-        idx = idx[mid[idx] >= top - PEAK_RANGE_DB]
-        idx = idx[np.argsort(mid[idx])[::-1][:PEAKS]]
         a, b, c = db[idx], db[idx + 1], db[idx + 2]
         den = a - 2.0 * b + c
         delta = np.where(np.abs(den) > 1e-12, 0.5 * (a - c) / np.where(den != 0, den, 1.0), 0.0)
         freq = (self._lo + idx + np.clip(delta, -0.5, 0.5)) * self._bin_hz
+        hers = np.ones(freq.size, dtype=bool)
+        for base in MAINS_BASES_HZ:
+            hers &= np.abs(freq - base * np.round(freq / base)) > MAINS_TOL_HZ
+        hers |= freq > MAINS_TOP_HZ
+        idx, b, freq = idx[hers], b[hers], freq[hers]
+        if idx.size == 0:
+            return
+        keep = b >= float(b.max()) - PEAK_RANGE_DB
+        order = np.argsort(b[keep])[::-1][:PEAKS]
+        b, freq = b[keep][order], freq[keep][order]
         midi = 69.0 + 12.0 * np.log2(freq / 440.0)
         turn = np.exp(2j * np.pi * (midi - np.round(midi)))
         weight = 10.0 ** (b / 20.0)

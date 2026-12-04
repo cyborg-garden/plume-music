@@ -53,7 +53,7 @@ def replay(folder: str, mode: str = "direct"):
             counting = i / sr < first
             guard.counting = counting
             guard.feed(block)
-            tuning.feed(block, hers=True, waiting=counting)
+            tuning.feed(block, hers=True, waiting=counting, buzz=guard.buzz)
             i += block.size
         row = {"bar": bar, "input_fault": guard.fault, "input_fixed": guard.overload_fixed,
                "tuning_cents": None if tuning.cents is None else round(tuning.cents)}

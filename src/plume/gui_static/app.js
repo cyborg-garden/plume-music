@@ -9,7 +9,7 @@ import { audioTime, axisSpans, axisTime, axisX, hitBoxes, lineSpans, nextIndex, 
 import { closedWords, lostWords, pinnedRoute, quitStep, reopenWords, routeOf } from '/static/session.js';
 import { pageTitle, parseGuide, renderGuide } from '/static/guide.js';
 import { isWorking, placeWords, videoView } from '/static/video.js';
-import { AGENT_ASKS, AGENT_MESSAGE, BAND_MID_LINE, CHANNELS_LINE, MUTE_LINE, dawDuring, dawGear, dawOf, dawState } from '/static/connectors.js';
+import { AGENT_ASKS, AGENT_MESSAGE, BAND_MID_LINE, CHANNELS_LINE, MUTE_LINE, dawDuring, dawGaps, dawGear, dawOf, dawState } from '/static/connectors.js';
 import { BAND_IN_INPUT_LINE, BAND_IN_MIC_LINE, DIRECT_LINE, FADING_LINE, NO_ENDING, ROOM_END_LINE, PHONES_OUTPUT_LINE, ROOM_OUTPUT_LINE, SEND_LINE, WIRELESS_LINE, askingLine, bandInInput, bandInMic, countWords, delayLine, endLine, endedNote, isFading, isRunning, keyLine, landing, meterShare, movedOutput, routeLine, sendDelayLine, settledLine, setupTrouble, setupView, signView, stageWords, styleName, watchEnding, youView } from '/static/live.js';
 
 const $ = function (id) { return document.getElementById(id); };
@@ -1186,6 +1186,7 @@ function drawDaw() {
   daw.steps.forEach(function (words) { const li = document.createElement('li'); li.textContent = words; steps.appendChild(li); });
   $('daw-lead').textContent = daw.lead;
   $('daw-untried').textContent = daw.untried;
+  $('daw-gaps').textContent = dawGaps(daw.id).join(' ');
 }
 /* Settings gives way to a running take, so the DAW steps a take needs are on its screen too. */
 function drawLiveDaw() {

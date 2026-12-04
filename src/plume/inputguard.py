@@ -45,7 +45,10 @@ The tests:
   have passed with none, so it cannot flap, and what it had counted goes with it.
   Once OVERLOAD_FIXED_S pass with none, it still stands but reads as fixed
   (``overload_fixed``): the live page stops telling her to turn down a gain she has
-  already turned down, and says the level is fine now.
+  already turned down, and says the level is fine now.  One full-scale hop takes
+  that back at once.  "Fine now" is said at most once every FINE_EVERY_S, so playing
+  that keeps clipping on and off reads as one standing overload, not a line that
+  flips between two.
 
   Two different things do this (a gain set too hot for how she plays, and knocks or
   a crackling connection over quiet playing), and from the signal alone they cannot
@@ -128,10 +131,13 @@ FULL_SLOT_S = 0.5
 OVERLOAD_SAY = 3
 OVERLOAD_WINDOW_S = 60.0
 OVERLOAD_CLEAR_S = 30.0
-#: Without one this long, a standing overload reads as fixed on the live page: longer
-#: than the gaps between her hot strums (four seconds, measured), far shorter than
-#: OVERLOAD_CLEAR_S.
-OVERLOAD_FIXED_S = 6.0
+#: Without one this long, a standing overload reads as fixed on the live page: well
+#: past the gaps between her hot strums (up to ten seconds, measured on a take that
+#: kept clipping on and off), and half of OVERLOAD_CLEAR_S.
+OVERLOAD_FIXED_S = 15.0
+#: "Fine now" at most once in this long: a second clean stretch inside it stays an
+#: overload until OVERLOAD_CLEAR_S ends it.
+FINE_EVERY_S = 60.0
 #: After a count-in ends, its last knock may still be ringing.
 COUNT_GRACE_S = 0.5
 #: The log's guess at the cause looks this far either side of a full-scale slot.  It
@@ -258,6 +264,9 @@ class InputGuard:
         self.guess_bump_hops = 0
         self._full_slots: collections.deque = collections.deque()
         self._last_full_hop = -math.inf
+        #: A standing overload read as fixed, and the hop "fine now" was last said.
+        self._fixed = False
+        self._fine_at = -math.inf
         self._count_ended_hop = -math.inf
         #: Each hop over the last 2 * GUESS_AROUND_S: its level, NaN where nothing of
         #: hers sounded, +inf where it was at full scale.
@@ -286,9 +295,8 @@ class InputGuard:
 
     @property
     def overload_fixed(self) -> bool:
-        """An overload still standing, with none for OVERLOAD_FIXED_S: fixed, for the page."""
-        return (self.fault == "overload"
-                and (self._hops - self._last_full_hop) * HOP_S >= OVERLOAD_FIXED_S)
+        """An overload still standing, read as fixed for the page (see _full_scale)."""
+        return self.fault == "overload" and self._fixed
 
     def feed(self, x) -> str | None:
         """Look at more input.  Returns a line to say, the first time a fault is
@@ -359,6 +367,7 @@ class InputGuard:
         if full:
             self.full_hops += 1
             self._last_full_hop = now
+            self._fixed = False
             if not self._full_slots or self._full_slots[-1] != slot:
                 self._full_slots.append(slot)
             if self._unguessed and self._unguessed[-1][0] == slot:
@@ -371,12 +380,17 @@ class InputGuard:
             self._full_slots.popleft()
         if len(self._full_slots) >= OVERLOAD_SAY and self.notices:
             self.overload = True
+        if (self.overload and not self._fixed
+                and now - self._last_full_hop >= OVERLOAD_FIXED_S / HOP_S
+                and now - self._fine_at >= FINE_EVERY_S / HOP_S):
+            self._fixed, self._fine_at = True, now
         # Long enough without one ends it, and what it had counted: the next starts
         # from nothing, so the line cannot flap at the edge of the count.
         if (now - self._last_full_hop >= OVERLOAD_CLEAR_S / HOP_S
                 and (self.overload or self._full_slots)):
             self._full_slots.clear()
             self.overload = False
+            self._fixed = False
             self._said.discard("overload")
 
     def _guess(self, hops: int) -> None:

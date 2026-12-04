@@ -108,10 +108,37 @@ def test_the_overload_reads_as_fixed_soon_after_the_gain_comes_down_then_clears(
 def test_clipping_again_after_it_read_as_fixed_is_said_again():
     guard = InputGuard(SR)
     guard.feed(_hot(strums(6.0, peak_db=-3.0)))
-    guard.feed(strums(8.0, peak_db=-12.0))
+    guard.feed(strums(inputguard.OVERLOAD_FIXED_S + 2.0, peak_db=-12.0))
     assert guard.overload_fixed
     guard.feed(_hot(strums(2.0, peak_db=-3.0)))
     assert guard.fault == "overload" and not guard.overload_fixed
+
+
+def _fixed_turns(guard, x, step=SR // 2):
+    """How often the page's line turns to "fine now" while ``x`` is fed."""
+    turns, was = 0, guard.overload_fixed
+    for i in range(0, len(x), step):
+        guard.feed(x[i:i + step])
+        turns += guard.overload_fixed and not was
+        was = guard.overload_fixed
+    return turns
+
+
+def test_clipping_on_and_off_stays_one_overload_and_never_flips_to_fine():
+    # Two hot seconds, then ten clean, over and over: what a take that flapped did.
+    guard = InputGuard(SR)
+    spell = np.concatenate([_hot(strums(2.0, peak_db=-3.0)), strums(10.0, peak_db=-12.0)])
+    assert _fixed_turns(guard, np.tile(spell, 6)) == 0
+    assert guard.fault == "overload"
+
+
+def test_fine_now_is_said_at_most_once_a_minute():
+    guard = InputGuard(SR)
+    hot, clean = _hot(strums(3.0, peak_db=-3.0)), strums(20.0, peak_db=-12.0)
+    x = np.concatenate([hot, clean, hot[:SR], clean])      # fine, clips again, clean again
+    assert _fixed_turns(guard, x) == 1
+    assert guard.fault == "overload" and not guard.overload_fixed, \
+        "the second clean stretch inside the minute stays an overload"
 
 
 def test_a_clean_input_is_never_fixed_or_faulted():

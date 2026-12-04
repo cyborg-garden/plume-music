@@ -216,6 +216,8 @@ DAW_CHOICES = ("ableton", "logic", "other")
 DAW_ABLETON = "ableton"
 #: What the page says when Live could not be asked at all, for a reason ableton.py has no words for.
 LIVE_UNREACHED = "Ableton: not recording. Plume could not reach Live."
+#: What the page says when Live did not confirm it stopped after the take.
+LIVE_NOT_STOPPED = "Live did not confirm it stopped recording. Stop it in Live."
 #: A row may carry more than a page needs.  Only these fields leave the bridge.
 _ROW_FIELDS = ("bar", "t_s", "bpm", "section", "stage", "key", "chord", "style", "style_guess", "style_chosen",
                "key_guess", "you_db", "band_db", "you_busy", "you_notes", "you_source", "input",
@@ -318,9 +320,17 @@ def default_live_client():
     return ableton.Client()
 
 
-def _one_line(text: str) -> str:
-    """ableton.py's own words, as the one line the page shows."""
-    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+def _live_line(text: str, recording: bool) -> str:
+    """ableton.py's own words, as one line for the take's screen.
+
+    Recording: every line it said but the one telling a terminal to run stop, since the
+    take's end does that here, so a warning about other armed tracks is kept.  Not
+    recording: its first line, which carries the reason.
+    """
+    lines = [line.strip() for line in (text or "").strip().splitlines() if line.strip()]
+    if recording:
+        return " ".join(line for line in lines if not line.startswith("When the take ends"))
+    first = lines[0] if lines else ""
     if not first.startswith("Ableton:"):
         first = "Ableton: not recording. " + first
     return first
@@ -1199,17 +1209,63 @@ class _Take:
     live: _LiveRecording | None = None
 
 
-class _LiveRecording:
-    """Live's side of one page take: started once the take's port is up, stopped at its end."""
+class _LiveCancelled(Exception):
+    """The take ended while Live was still being started: nothing more goes to Live."""
 
-    def __init__(self):
+
+class _LiveRecording:
+    """Live's side of one page take: started once the take's port is up, stopped at its end.
+
+    Once the take has ended, ``ended`` is set under ``lock``, and every change start would
+    still send is checked against it under the same lock, so a start that outlives its take
+    never moves Live again, and never acts on a later take that opens the same port.
+    """
+
+    #: Messages after which Live may be recording, so the take's end must send stop.
+    TRANSPORT = ("/live/song/set/record_mode", "/live/song/continue_playing")
+
+    def __init__(self, previous: _LiveRecording | None = None):
         self.lock = threading.Lock()
-        #: The one line the page shows, once start has answered.
+        self.cancel = threading.Event()
+        #: What the take's screen shows, once start has answered.
         self.line: str | None = None
-        self.recording = False
         self.ended = False
+        #: True once record or play went out, so Live may be recording.
+        self.transport = False
         self.stopped = False
+        self.previous = previous
         self.thread: threading.Thread | None = None
+
+    def end(self) -> bool:
+        """The take has ended.  True when Live may be recording, so stop is owed."""
+        with self.lock:
+            self.ended = True
+            self.cancel.set()
+            return self.transport
+
+    def sleep(self, seconds: float) -> None:
+        if self.cancel.wait(seconds):
+            raise _LiveCancelled()
+
+
+class _GuardedClient:
+    """An ableton Client whose changes stop at the take's end.  Questions pass through."""
+
+    def __init__(self, client, rec: _LiveRecording):
+        self._client = client
+        self._rec = rec
+
+    def tell(self, address: str, *args) -> None:
+        rec = self._rec
+        with rec.lock:
+            if rec.ended:
+                raise _LiveCancelled()
+            if address in rec.TRANSPORT:
+                rec.transport = True
+            self._client.tell(address, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
 
 
 def _same_dir(a, b) -> bool:
@@ -1240,6 +1296,8 @@ class TakeRunner:
         self._midi_check = default_midi_check if midi_check is None else midi_check
         #: Makes the AbletonOSC client Start and the take's end talk to Live through.
         self._live_client = default_live_client if live_client is None else live_client
+        #: The newest take's Live start, so the next one waits for it to let go.
+        self._live_last: _LiveRecording | None = None
         self._listening: _Listening | None = None
         self._sessions = (lambda: list_sessions(prune=False)) if sessions is None else sessions
         self._stopper = stop_session if stopper is None else stopper
@@ -1944,22 +2002,33 @@ class TakeRunner:
 
     # -- Live records the take
 
+    #: How long the take's end waits for a start still talking to Live to give up.
+    LIVE_JOIN_S = 5.0
+
     def _live_start(self, take: _Take) -> None:
         """Ask Live to record, on a thread: ``start`` waits for the take's port to show up."""
-        rec = _LiveRecording()
+        with self._lock:
+            rec = _LiveRecording(self._live_last)
+            self._live_last = rec
         take.live = rec
         rec.thread = threading.Thread(target=self._live_run, args=(rec,), name="plume-gui-live",
                                       daemon=True)
         rec.thread.start()
 
     def _live_run(self, rec: _LiveRecording) -> None:
-        recording = False
+        # One talker at a time: an earlier take's start, already told its take ended, lets
+        # go of the reply port before this one asks.
+        before = rec.previous
+        rec.previous = None
+        if before is not None and before.thread is not None:
+            before.thread.join(self.LIVE_JOIN_S)
         try:
             with self._live_client() as client:
                 client.open()
-                payload, text, _ = ableton.start(client)
-            recording = payload.get("recording") is True
-            line = _one_line(text)
+                payload, text, _ = ableton.start(_GuardedClient(client, rec), sleep=rec.sleep)
+            line = _live_line(text, payload.get("recording") is True)
+        except _LiveCancelled:
+            line = "Ableton: not recording. The take ended first."
         except ableton.ReplyPortBusy as e:
             said = str(e).split(". ")[0]
             line = "Ableton: not recording. " + said[:1].upper() + said[1:] + "."
@@ -1968,37 +2037,38 @@ class TakeRunner:
             line = LIVE_UNREACHED
         self._log_once("plume gui: " + line)
         with rec.lock:
-            rec.line, rec.recording = line, recording
-            late = recording and rec.ended
-        if late:                         # the take ended while Live was being started
-            self._live_send_stop(rec)
+            rec.line = line
 
-    def _live_stop(self, take: _Take) -> None:
-        """The take has ended: stop Live, if it was made to record."""
+    def _live_end(self, take: _Take) -> str | None:
+        """The take has ended, or the bridge is quitting: stop Live if it may be recording.
+
+        Returns a line for the page when Live did not confirm the stop."""
         rec = take.live
         if rec is None:
-            return
-        with rec.lock:
-            rec.ended = True
-            go = rec.recording
-        if go:
-            self._live_send_stop(rec)
-
-    def _live_send_stop(self, rec: _LiveRecording) -> None:
+            return None
+        owed = rec.end()
+        if rec.thread is not None and rec.thread is not threading.current_thread():
+            rec.thread.join(self.LIVE_JOIN_S)          # it lets go of the reply port
+        if not owed:
+            return None
         with rec.lock:
             if rec.stopped:
-                return
+                return None
             rec.stopped = True
+        code = 1
         try:
             with self._live_client() as client:
                 try:
                     client.open()
                 except ableton.ReplyPortBusy:
                     pass                 # stop is still sent, only its answer goes unheard
-                _, text, _ = ableton.stop(client)
+                _, text, code = ableton.stop(client)
         except Exception as e:  # noqa: BLE001
-            text = f"could not ask Live to stop: {type(e).__name__}: {e}"
+            text = f"Ableton: could not ask Live to stop: {type(e).__name__}: {e}"
         self._log_once("plume gui: " + text)
+        if code != 0:
+            return LIVE_NOT_STOPPED
+        return None
 
     # -- which bridge owns it
 
@@ -2123,9 +2193,12 @@ class TakeRunner:
         until = time.monotonic() + (0.0 if waited_before else float(timeout))
         while take.proc.poll() is None:
             if time.monotonic() >= until:
+                # Quitting anyway: Live must not go on recording after plume has gone.
+                self._live_end(take)
                 return False
             time.sleep(0.02)
         self.tick()
+        self._live_end(take)             # landed already; this only makes sure
         return True
 
     # -- cues
@@ -2326,11 +2399,14 @@ class TakeRunner:
                     # The output is the likeliest thing to change, and Settings is where it is.
                     result["settings"] = True
         self._disown(take)
+        unstopped = self._live_end(take)
+        if unstopped is not None:
+            key = "note" if result["state"] == "done" else "message"
+            result[key] = f"{result[key]} {unstopped}" if result.get(key) else unstopped
         with self._lock:
             if self._take is take:
                 self._take = None
                 self._result = result
-        self._live_stop(take)
 
     def _false_start(self, take: _Take) -> dict:
         """Back on home, in words that say what to try, if anything needs saying."""

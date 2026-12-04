@@ -12,7 +12,8 @@ from __future__ import annotations
 import threading
 
 import pytest
-from ableton_fake import FakeLive, RealHostRefused, guard, prove
+from ableton_fake import FakeLive, RealHostRefused, Track, guard, prove
+from conftest import wait_until
 from test_gui_take import Rig
 
 from plume import guitake
@@ -52,15 +53,16 @@ def rig(tmp_path):
 class Clients:
     """The factory the runner gets: every client it makes points at the fake."""
 
-    def __init__(self, fake: FakeLive, gate: threading.Event | None = None):
+    def __init__(self, fake: FakeLive, gate: threading.Event | None = None, timeout: float = 0.4):
         self.fake = fake
         self.gate = gate
+        self.timeout = timeout
         self.made: list[Client] = []
 
     def __call__(self) -> Client:
         if self.gate is not None:
             assert self.gate.wait(5)
-        client = Client(self.fake.port, self.fake.reply_port, timeout=0.4)
+        client = Client(self.fake.port, self.fake.reply_port, timeout=self.timeout)
         self.made.append(client)
         return client
 
@@ -148,21 +150,79 @@ def test_a_busy_reply_port_is_one_plain_line(rig, tmp_path, live):
         holder.close()
 
 
-def test_a_take_that_ends_before_live_answers_still_stops_live(rig, tmp_path, live):
-    fake = live(BAND, song_length=0.0)
-    gate = threading.Event()
-    clients = Clients(fake, gate)
+def test_a_take_that_ends_while_live_waits_for_its_port_never_moves_live(rig, tmp_path, live):
+    fake = live(BAND, song_length=0.0, port_after=None)        # the port never shows up
+    runner = runner_for(rig, tmp_path, Clients(fake))
+    runner.start({"daw": "ableton"})
+    first = runner._take.live
+    assert wait_until(lambda: fake.sent("/live/track/get/available_input_routing_types"))
+    rig.die(0)
+    runner.tick()                        # it has ended: its start gives up at once
+    assert not first.thread.is_alive()
+    assert first.line == "Ableton: not recording. The take ended first."
+    assert fake.changes == [] and fake.recorded_from == []
+
+
+def test_a_stale_start_never_acts_on_the_next_take(rig, tmp_path, live):
+    """Take A ends before its port shows up.  Take B opens the same port: only B records."""
+    fake = live(BAND, song_length=0.0, port_after=None)
+    clients = Clients(fake)
     runner = runner_for(rig, tmp_path, clients)
     runner.start({"daw": "ableton"})
-    take = runner._take
+    assert wait_until(lambda: fake.sent("/live/track/get/available_input_routing_types"))
     rig.die(0)
-    runner.tick()                        # it has ended; Live has not been asked yet
-    assert fake.live_messages == []
-    gate.set()
-    take.live.thread.join(10)
+    runner.tick()
+    fake.port_after = 0                  # B's port is there
+    started(runner, {"daw": "ableton"})
+    assert runner.live()["daw"].startswith("Ableton: recording the take from beat 0")
+    assert fake.recorded_from == [0.0] and len(fake.sent("/live/song/continue_playing")) == 1
+    assert fake.sent("/live/song/stop_playing") == []
+
+
+def test_quitting_while_live_is_starting_still_stops_it(rig, tmp_path, live):
+    """Play has gone out but start is still waiting to hear Live confirm it."""
+    fake = live(BAND, song_length=0.0, deaf={"/live/song/get/record_mode"})
+    runner = runner_for(rig, tmp_path, Clients(fake, timeout=1.0))
+    runner.start({"daw": "ableton"})
+    assert wait_until(lambda: fake.is_playing)
+    assert runner.shutdown(timeout=5) is True
+    # By the time Quit goes ahead, Live has been told to stop, not later.
+    assert fake.sent("/live/song/stop_playing") and not fake.is_playing and not fake.record_mode
+
+
+def test_a_quit_that_gives_up_on_the_take_still_stops_live(rig, tmp_path, live):
+    fake = live(BAND, song_length=0.0)
+    runner = runner_for(rig, tmp_path, Clients(fake))
+    started(runner, {"daw": "ableton"})
+    assert fake.is_playing
+    rig.stop_hangs = True                # the take will not end
+    assert runner.shutdown(timeout=0.1) is False
     fake.settle()
-    assert fake.recorded_from == [0.0]
     assert fake.sent("/live/song/stop_playing") == [[]] and not fake.is_playing and not fake.record_mode
+
+
+def test_a_stop_live_never_confirms_is_said_on_the_take(rig, tmp_path, live):
+    fake = live(BAND, song_length=0.0)
+    runner = runner_for(rig, tmp_path, Clients(fake))
+    started(runner, {"daw": "ableton"})
+    fake.deaf.add("/live/song/get/is_playing")
+    rig.hit_first_bar()
+    rig.die(0)
+    runner.tick()
+    doc = runner.live()
+    assert doc["state"] == "done" and doc["note"] == guitake.LIVE_NOT_STOPPED
+    assert fake.sent("/live/song/stop_playing") == [[]]
+
+
+def test_other_armed_tracks_are_still_said(rig, tmp_path, live):
+    fake = live([*BAND, Track("Vocals")], song_length=0.0)
+    fake.tracks[-1].arm = True
+    runner = runner_for(rig, tmp_path, Clients(fake))
+    started(runner, {"daw": "ableton"})
+    line = runner.live()["daw"]
+    assert line.startswith("Ableton: recording the take from beat 0")
+    assert "Also armed in Live, so also recording: Vocals." in line
+    assert "plume ableton stop" not in line and "\n" not in line
 
 
 @pytest.mark.parametrize("body,midi", [({"daw": "logic"}, "out"), ({"daw": "other"}, "only"),

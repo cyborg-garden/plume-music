@@ -79,6 +79,16 @@ that contain it, so the right `--port` value is one copy away.
 
 ### The page
 
+When Ableton Live is the DAW chosen on the page and the band goes out as MIDI, Start
+makes Live record with the same `start` as `plume ableton start`, and the take's end
+runs `stop`. `start` runs on a thread of its own once the take has started, since the
+`plume` port exists only while the take runs and `start` waits for it. The take never
+waits on Live: when Live does not answer or `start` refuses, the take plays on and the
+take's screen shows `start`'s own words. When the take ends, or Plume quits, a `start`
+still under way sends nothing more to Live, so it never acts on a later take, and `stop`
+runs whenever record or play went out. A stop Live does not confirm is said on the take.
+The Start click is the consent.
+
 The page offers no named port in v1. `build_argv` in `src/plume/guitake.py` keeps its
 rule: the port is always Plume's own, never a name from anywhere else.
 

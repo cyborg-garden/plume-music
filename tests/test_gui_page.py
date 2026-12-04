@@ -3797,6 +3797,29 @@ def test_home_names_the_daw_once_the_band_goes_through_it(tmp_path, docs):
     assert out["home"].endswith(", band as MIDI only, for Ableton Live")
 
 
+@pytest.mark.parametrize("choice,daw,sent", [("out", "ableton", "ableton"), ("only", "logic", "logic"),
+                                              ("off", "ableton", None), ("out", None, None)])
+def test_start_names_the_daw_only_while_the_band_goes_out_as_midi(tmp_path, docs, choice, daw, sent):
+    _midi(docs, choice)
+    stored = f"page.local.map.set('plume-daw', '{daw}');" if daw else ""
+    out = run_page(tmp_path, docs, stored + """
+        $('start').click(); await page.settle();
+        return page.posts('start')[0];""")
+    assert out.get("daw") == sent
+
+
+def test_the_take_screen_says_whether_live_is_recording(tmp_path, docs):
+    line = "Ableton: not recording. AbletonOSC did not answer on port 11000."
+    out = live_page(tmp_path, docs, {**PLAYING, "daw": line}, """
+        return { text: $('live-daw-line').textContent, shown: !$('live-daw-line').hidden };""")
+    assert out == {"text": line, "shown": True}
+    out = live_page(tmp_path, docs, PLAYING, "return { shown: !$('live-daw-line').hidden };")
+    assert out == {"shown": False}
+    # Said outside Details, where it is seen before counting in.
+    live = (STATIC / "index.html").read_text()
+    assert 'id="live-daw-line"' in live[:live.index('<details id="live-details"')]
+
+
 def test_a_daw_that_cannot_be_had_says_so_on_its_row(tmp_path, docs):
     _midi(docs, "off", guitake.MIDI_NO_PORT)
     out = run_page(tmp_path, docs, f"$('nav-settings').click(); await page.settle(); return {DAW};")
@@ -3861,7 +3884,8 @@ def test_a_take_opened_straight_away_still_finds_its_daw_steps(tmp_path, docs):
         return {{ screen: page.screen(), ...{LIVE_DAW} }};""", address="#/live", live=PLAYING, stored=KEY,
         local={"plume-daw": "ableton"})
     assert out["screen"] == "live" and out["shown"] and out["start"] == "4" and len(out["steps"]) == 2
-    assert "plume ableton start" in out["steps"][0] and "plume ableton stop" in out["steps"][1]
+    assert "When you press Start, plume waits for the plume input" in out["steps"][0]
+    assert "Live stops recording" in out["steps"][1]
 
 
 AGENT = """{ message: $('agent-message').textContent, asks: $('agent-asks').children.map((c) => c.textContent),

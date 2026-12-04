@@ -1386,6 +1386,9 @@ function startBody(heard) {
   /* The rows here are from before setup heard her, so only a channel she changed is sent. */
   if (changed && shown && shown.id === device) body.channel = S.form.channel;
   if (hearOn() && soundNow() !== 'off') body.sound = soundNow();
+  /* Which DAW, so the bridge can make Live record. Only said while the band goes out as MIDI. */
+  const daw = midiOn() ? dawChosen() : null;
+  if (daw) body.daw = daw;
   return body;
 }
 /* inSettings: the message is about something chosen there, so it is said where it can be fixed. */
@@ -1654,6 +1657,10 @@ function drawLive() {
   const hint = S.liveLost ? 'Lost touch with plume gui. If it has closed, plume stop still ends the take.' : doc.message || (overloading && band ? band : doc.hint || band);
   $('live-hint').hidden = !hint;
   $('live-hint').textContent = hint;
+  /* Whether Live is recording, in plume ableton's own words. */
+  const dawLine = typeof doc.daw === 'string' ? doc.daw : '';
+  $('live-daw-line').hidden = !dawLine;
+  $('live-daw-line').textContent = dawLine;
   const hasLevel = you.level !== null, sign = signView(you, row, doc);
   $('hearing').hidden = $('meter').hidden = !sign;
   $('hearing-word').textContent = sign ? sign.word : '';

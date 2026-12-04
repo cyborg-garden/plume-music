@@ -139,7 +139,7 @@
       "agent_cli": {
         "has": "yes",
         "how": "ableton",
-        "note": "Also plume midi. Recording into Ableton Live runs only from the CLI: the page has no button for it."
+        "note": "Also plume midi. A take started from the page makes Ableton Live record when Ableton Live is the chosen DAW; plume ableton check runs only from the CLI."
       }
     },
     "quit": {

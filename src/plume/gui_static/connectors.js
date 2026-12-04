@@ -23,19 +23,20 @@ const DURING_LEAD = function (what) {
   return 'The plume input is there only while a take runs, so you set ' + what + ' up during your first take. Steps 2 to 5 stay on the take\'s screen, under Details.';
 };
 
-/* Live records through plume ableton (src/plume/daw/ableton.py, docs/design/daw.md), which talks
-   to Live through AbletonOSC. The page has no button for it, so the person's coding agent runs
-   it: the agent's message below says how. start moves Live's transport, so it is only on asking. */
+/* Live records through daw.ableton (src/plume/daw/ableton.py, docs/design/daw.md), which talks
+   to Live through AbletonOSC. A take started here with Ableton Live chosen and the band going
+   out as MIDI makes Live record and stops it when the take ends (src/plume/guitake.py). plume
+   ableton check still runs only from a terminal or the person's coding agent. */
 export const ABLETON_TRACKS = ['Plume Bass', 'Plume Keys', 'Plume Lead', 'Plume Arp', 'Plume Shimmer', 'Plume Sub', 'Plume Other', 'Plume Drums'];
 
 export const DAWS = [
   { id: 'ableton', name: 'Ableton Live', untried: 'Not yet tried with a real copy of Live.',
-    lead: 'Your coding agent makes Live record, from the message under Coding agent. Steps 4 and 5 stay on the take\'s screen, under Details.', steps: [
+    lead: 'Plume makes Live record when you press Start. Steps 4 and 5 stay on the take\'s screen, under Details.', steps: [
     'Install AbletonOSC from github.com/ideoforms/AbletonOSC, as its own page says, and start Live again. Then in Live\'s Settings, under Link, Tempo & MIDI, choose AbletonOSC as a Control Surface.',
     'Make a MIDI track for each part, with an instrument on each, named exactly ' + ABLETON_TRACKS.slice(0, -1).join(', ') + ' and ' + ABLETON_TRACKS[ABLETON_TRACKS.length - 1] + '. Then ask your agent to run \u201Cplume ableton check\u201D. It only reads, and names what is missing.',
     SWITCH_THEN_START,
-    'Before you count in, ask your agent to run \u201Cplume ableton start\u201D. It waits for the plume input, points each track at its channel, arms it, turns Live\'s metronome off, and records after the last clip. Count in once your agent says Live is recording. If your agent says Live does not list plume, in Live\'s Settings, under Link, Tempo & MIDI, turn Track on for the plume input. If it says the arrangement loop or punch in or out is on, turn that off in Live\'s transport bar and ask again. The metronome stays off after the take.',
-    'When you finish, press Stop here, then ask your agent to run \u201Cplume ableton stop\u201D.'
+    'When you press Start, plume waits for the plume input, points each track at its channel, arms it, turns Live\'s metronome off, and records after the last clip. Count in once the take\'s screen says Live is recording. If it says Live does not list plume, in Live\'s Settings, under Link, Tempo & MIDI, turn Track on for the plume input. If it says the arrangement loop or punch in or out is on, turn that off in Live\'s transport bar and start again. The metronome stays off after the take.',
+    'When you finish, press Stop here. Live stops recording once the band has finished.'
   ], during: { title: 'Record in Live', from: 4 } },
   { id: 'logic', name: 'Logic Pro', untried: 'Not yet tried in Logic.', lead: 'Set Logic up once, then follow the last step for each take.', steps: [
     'Make a project with eight software instrument tracks, one per part, each with an instrument.',

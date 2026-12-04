@@ -45,6 +45,13 @@ is a saved choice like the style, one of three words, and the page never sends a
 Start reads the word and turns it into flags itself.  Whether the midi extra is there is
 asked of the import system without importing it, so the bridge still loads no MIDI driver.
 
+When the page says its DAW is Ableton Live and the band goes out as MIDI, Start also makes
+Live record, with the same ``daw.ableton.start`` as ``plume ableton start``, and the take's
+end stops it with ``daw.ableton.stop``.  The port Live records from exists only once the
+take's child has opened it, and ``start`` already waits for it, so it runs on a thread of
+its own after the child is started.  The take never waits on Live: if Live does not answer
+or ``start`` refuses, the take plays on and the page shows ableton's own one line.
+
 Everything here has only run against fakes.  Raw errors and stderr stay in a 0600 log
 and are never sent to the page.
 """
@@ -71,6 +78,7 @@ from . import __version__, childproc
 from . import inputfx as _inputfx
 from . import oscompat
 from .compose import parse_prompt
+from .daw import ableton
 from .inputguard import LINES as INPUT_FAULT_LINES
 from .midiout import VIRTUAL as MIDI_VIRTUAL
 from .realtime import (AUDIO_CONSENT_ENV, AUDIO_CONSENT_OFF, OPEN_TOGETHER_FAILED, REC_CUES,
@@ -202,7 +210,12 @@ CUES = ("busier", "sparser")
 _TYPED_TONIC = re.compile(r"[A-Ga-g][#sb]?")
 #: No word about headphones: a page can be hours old, on other gear.  That is said to setup, and
 #: saved there, where a change in what is plugged in can take it back.
-_FIELDS = frozenset({"device", "channel", "key", "style", "hear_me", "sound"})
+_FIELDS = frozenset({"device", "channel", "key", "style", "hear_me", "sound", "daw"})
+#: The DAWs the page can name.  Only Ableton Live is one plume makes record.
+DAW_CHOICES = ("ableton", "logic", "other")
+DAW_ABLETON = "ableton"
+#: What the page says when Live could not be asked at all, for a reason ableton.py has no words for.
+LIVE_UNREACHED = "Ableton: not recording. Plume could not reach Live."
 #: A row may carry more than a page needs.  Only these fields leave the bridge.
 _ROW_FIELDS = ("bar", "t_s", "bpm", "section", "stage", "key", "chord", "style", "style_guess", "style_chosen",
                "key_guess", "you_db", "band_db", "you_busy", "you_notes", "you_source", "input",
@@ -296,6 +309,21 @@ def default_spawner(argv: list[str], log_path: Path):
             **oscompat.detached_kwargs())
     finally:
         os.close(log)
+
+
+def default_live_client():
+    """The AbletonOSC client a page take talks to Live through, unopened."""
+    if _under_pytest():
+        raise TakeError("the real Live client does not run under pytest")
+    return ableton.Client()
+
+
+def _one_line(text: str) -> str:
+    """ableton.py's own words, as the one line the page shows."""
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    if not first.startswith("Ableton:"):
+        first = "Ableton: not recording. " + first
+    return first
 
 
 def default_lister() -> list[dict]:
@@ -1168,6 +1196,20 @@ class _Take:
     note: str | None = None
     listener: object = None
     row_failed: bool = False
+    live: _LiveRecording | None = None
+
+
+class _LiveRecording:
+    """Live's side of one page take: started once the take's port is up, stopped at its end."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        #: The one line the page shows, once start has answered.
+        self.line: str | None = None
+        self.recording = False
+        self.ended = False
+        self.stopped = False
+        self.thread: threading.Thread | None = None
 
 
 def _same_dir(a, b) -> bool:
@@ -1186,7 +1228,7 @@ class TakeRunner:
     def __init__(self, root, *, log_path, id_of, spawner=None, lister=None, sessions=None,
                  stopper=None, cue=None, listener=None, clock=time.monotonic, now=datetime.now,
                  tick_s: float = 0.5, watch: bool = True, meter=None, setup_path=None,
-                 midi_check=None):
+                 midi_check=None, live_client=None):
         self.root = Path(root)
         self._log_path = log_path
         self._id_of = id_of
@@ -1196,6 +1238,8 @@ class TakeRunner:
         self._setup = SetupStore(setup_path)
         #: None when a take can send the band out as MIDI, else the page's words for why not.
         self._midi_check = default_midi_check if midi_check is None else midi_check
+        #: Makes the AbletonOSC client Start and the take's end talk to Live through.
+        self._live_client = default_live_client if live_client is None else live_client
         self._listening: _Listening | None = None
         self._sessions = (lambda: list_sessions(prune=False)) if sessions is None else sessions
         self._stopper = stop_session if stopper is None else stopper
@@ -1373,6 +1417,8 @@ class TakeRunner:
             "level_db": take.level_db, "row": take.row, "stream": take.stream,
             "hint": take.hint,
         }
+        if take.live is not None:
+            doc["daw"] = take.live.line
         if take.stop_asked:
             doc["message"] = WEDGED if self._clock() - take.stop_since >= WEDGED_S else None
         return doc
@@ -1837,6 +1883,9 @@ class TakeRunner:
         said_style = "style" in body
         style = canonical_style(_text_field(body, "style")) if said_style else self._setup.style()
         sound = _sound_field(body)
+        daw = body.get("daw")
+        if daw is not None and (not isinstance(daw, str) or daw not in DAW_CHOICES):
+            raise Refused(400, "That is not something Start understands.")
         try:
             devices, rows, mark = self._look()
         except TakeError as e:
@@ -1886,10 +1935,70 @@ class TakeRunner:
             doc = self._doc()
         if cancelled:
             self._ask_stop(take)
+        elif daw == DAW_ABLETON and midi != MIDI_OFF:
+            self._live_start(take)
         if self._watching:
             threading.Thread(target=self._watch, args=(take,), name="plume-gui-take",
                              daemon=True).start()
         return doc
+
+    # -- Live records the take
+
+    def _live_start(self, take: _Take) -> None:
+        """Ask Live to record, on a thread: ``start`` waits for the take's port to show up."""
+        rec = _LiveRecording()
+        take.live = rec
+        rec.thread = threading.Thread(target=self._live_run, args=(rec,), name="plume-gui-live",
+                                      daemon=True)
+        rec.thread.start()
+
+    def _live_run(self, rec: _LiveRecording) -> None:
+        recording = False
+        try:
+            with self._live_client() as client:
+                client.open()
+                payload, text, _ = ableton.start(client)
+            recording = payload.get("recording") is True
+            line = _one_line(text)
+        except ableton.ReplyPortBusy as e:
+            said = str(e).split(". ")[0]
+            line = "Ableton: not recording. " + said[:1].upper() + said[1:] + "."
+        except Exception as e:  # noqa: BLE001 - Live is an extra: the take plays on without it
+            self._log_once(f"plume gui: could not ask Live to record: {type(e).__name__}: {e}")
+            line = LIVE_UNREACHED
+        self._log_once("plume gui: " + line)
+        with rec.lock:
+            rec.line, rec.recording = line, recording
+            late = recording and rec.ended
+        if late:                         # the take ended while Live was being started
+            self._live_send_stop(rec)
+
+    def _live_stop(self, take: _Take) -> None:
+        """The take has ended: stop Live, if it was made to record."""
+        rec = take.live
+        if rec is None:
+            return
+        with rec.lock:
+            rec.ended = True
+            go = rec.recording
+        if go:
+            self._live_send_stop(rec)
+
+    def _live_send_stop(self, rec: _LiveRecording) -> None:
+        with rec.lock:
+            if rec.stopped:
+                return
+            rec.stopped = True
+        try:
+            with self._live_client() as client:
+                try:
+                    client.open()
+                except ableton.ReplyPortBusy:
+                    pass                 # stop is still sent, only its answer goes unheard
+                _, text, _ = ableton.stop(client)
+        except Exception as e:  # noqa: BLE001
+            text = f"could not ask Live to stop: {type(e).__name__}: {e}"
+        self._log_once("plume gui: " + text)
 
     # -- which bridge owns it
 
@@ -2221,6 +2330,7 @@ class TakeRunner:
             if self._take is take:
                 self._take = None
                 self._result = result
+        self._live_stop(take)
 
     def _false_start(self, take: _Take) -> dict:
         """Back on home, in words that say what to try, if anything needs saying."""

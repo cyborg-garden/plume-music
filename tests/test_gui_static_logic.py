@@ -479,8 +479,8 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
     assert "Steps 2 to 5 stay on the take's screen, under Details." in other["lead"]
     assert connectors_js(tmp_path, "connectors.dawDuring('other')") == {
         "title": other["during"]["title"], "start": 2, "steps": other["steps"][1:]}
-    # Live records through plume ableton: AbletonOSC as a control surface, then the check, then
-    # Start here, then start and stop, which the coding agent runs.
+    # Live records through daw.ableton: AbletonOSC as a control surface, then the check, then
+    # Start here, which makes Live record, and Stop, after which Live stops.
     steps = ableton["steps"]
     assert "AbletonOSC" in steps[0] and "Control Surface" in steps[0] and "Link, Tempo & MIDI" in steps[0]
     assert "plume ableton check" in steps[1]
@@ -488,14 +488,14 @@ def test_each_daw_has_three_to_five_steps_and_one_quiet_line(tmp_path):
                  "Plume Other", "Plume Drums"):
         assert name in steps[1], name
     assert steps[2] == "Turn on Band plays through a DAW, below. Then press Start."
-    assert "plume ableton start" in steps[3] and "turn Track on for the plume input" in steps[3]
-    # The take waits for a count, and Live records only once start has run (docs/design/daw.md,
-    # A take): the count-in comes after plume ableton start, never before it.
-    assert steps[3].index("Before you count in") < steps[3].index("plume ableton start") \
-        < steps[3].index("Count in once your agent says Live is recording")
-    assert "If your agent says Live does not list plume" in steps[3]
+    assert "When you press Start" in steps[3] and "turn Track on for the plume input" in steps[3]
+    # The take waits for a count, and Live records only once start has answered (docs/design/daw.md,
+    # The page): the count-in comes after the take's screen says so, never before.
+    assert steps[3].index("When you press Start") < steps[3].index("Count in once the take's screen says Live is recording")
+    assert "If it says Live does not list plume" in steps[3]
     assert "arrangement loop or punch in or out is on" in steps[3] and "metronome" in steps[3]
-    assert steps[4].index("press Stop here") < steps[4].index("plume ableton stop")
+    assert "plume ableton start" not in " ".join(steps) and "plume ableton stop" not in " ".join(steps)
+    assert steps[4].index("press Stop here") < steps[4].index("Live stops recording")
     assert "Steps 4 and 5 stay on the take's screen, under Details." in ableton["lead"]
     assert connectors_js(tmp_path, "connectors.dawDuring('ableton')") == {
         "title": "Record in Live", "start": 4, "steps": steps[3:]}

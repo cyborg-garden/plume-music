@@ -3427,6 +3427,30 @@ def test_the_band_in_her_input_is_said_over_a_standing_overload(tmp_path, docs):
     assert live_page(tmp_path, docs, alone, f"return {FACTS};")["hint"] == OVERLOAD_HINT
 
 
+TUNING_HINT = "You're about a third of a semitone sharp. Tune down a little."
+HINT_STATE = "return [$('live-hint').hidden, $('live-hint').textContent, $('live-hint').classList.contains('warn')];"
+
+
+def test_her_tuning_shows_on_the_live_screen_and_goes_with_it(tmp_path, docs):
+    sharp = {**PLAYING, "hint": TUNING_HINT, "row": {**ROW, "tuning_cents": 31}}
+    assert live_page(tmp_path, docs, sharp, HINT_STATE) == [False, TUNING_HINT, True]
+    tuned = {**PLAYING, "hint": None, "row": {**ROW, "tuning_cents": None}}
+    assert live_page(tmp_path, docs, tuned, HINT_STATE)[0] is True
+
+
+def test_the_band_in_her_input_is_said_over_her_tuning(tmp_path, docs):
+    doc = {**BLEED, "hint": TUNING_HINT, "row": {**BLEED["row"], "tuning_cents": 31}}
+    assert live_page(tmp_path, docs, doc, f"return {FACTS};")["hint"] == BLEED_LINE
+
+
+def test_a_fixed_overload_reads_as_good_news_not_a_warning(tmp_path, docs):
+    fixed = "Your input level is fine now."
+    doc = {**PLAYING, "hint": fixed, "row": {**ROW, "input_fault": "overload", "input_fixed": True}}
+    assert live_page(tmp_path, docs, doc, HINT_STATE) == [False, fixed, False]
+    hot = {**PLAYING, "hint": OVERLOAD_HINT, "row": {**ROW, "input_fault": "overload"}}
+    assert live_page(tmp_path, docs, hot, HINT_STATE) == [False, OVERLOAD_HINT, True]
+
+
 def test_a_buzz_is_still_said_over_the_band_in_her_input(tmp_path, docs):
     buzz = "Your input is buzzing. Check the cable."
     doc = {**BLEED, "hint": buzz, "row": {**BLEED["row"], "input_fault": "buzz"}}

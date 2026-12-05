@@ -80,6 +80,8 @@ from . import oscompat
 from .compose import parse_prompt
 from .daw import ableton
 from .inputguard import LINES as INPUT_FAULT_LINES
+from .inputguard import overload_line
+from .tuning import tuning_line
 from .midiout import VIRTUAL as MIDI_VIRTUAL
 from .realtime import (AUDIO_CONSENT_ENV, AUDIO_CONSENT_OFF, OPEN_TOGETHER_FAILED, REC_CUES,
                        REC_DECISIONS, REC_ENDING, REC_HUMAN, REC_MACHINE, REC_MANIFEST, REC_MIDI, REC_STREAM, REC_VOICE,
@@ -221,7 +223,8 @@ LIVE_NOT_STOPPED = "Live did not confirm it stopped recording. Stop it in Live."
 #: A row may carry more than a page needs.  Only these fields leave the bridge.
 _ROW_FIELDS = ("bar", "t_s", "bpm", "section", "stage", "key", "chord", "style", "style_guess", "style_chosen",
                "key_guess", "you_db", "band_db", "you_busy", "you_notes", "you_source", "input",
-               "you_trusted", "playing", "playing_trusted", "fade_db", "input_fault", "band_in_mic")
+               "you_trusted", "playing", "playing_trusted", "fade_db", "input_fault", "band_in_mic",
+               "input_fixed", "tuning_cents")
 _STREAM_FIELDS = ("input_ms", "output_ms", "reported_ms", "block_ms", "calibrated_ms")
 
 #: Software that shows up as a many-channel device.  "zoomaudio", not "zoom": Zoom also
@@ -2292,9 +2295,20 @@ class TakeRunner:
             # Not while it stops or fades: she has stopped on purpose.
             row = take.row or {}
             fading = isinstance(row.get("fade_db"), (int, float)) and row["fade_db"] < 0
-            if getattr(take, "stop_asked", False) or (fading and row.get("input_fault") == "silent"):
+            fault = row.get("input_fault")
+            if getattr(take, "stop_asked", False) or (fading and fault == "silent"):
                 return None
-            return INPUT_FAULT_LINES.get(row.get("input_fault"))
+            # An overload names the one control to turn for this input, and says once
+            # it is fixed.  Her tuning comes after any fault: a broken input first.
+            if fault == "overload":
+                route = getattr(take, "route", None)
+                return overload_line(getattr(route, "mode", None), bool(row.get("input_fixed")))
+            if fault in INPUT_FAULT_LINES:
+                return INPUT_FAULT_LINES[fault]
+            cents = row.get("tuning_cents")
+            if isinstance(cents, (int, float)) and not isinstance(cents, bool) and not fading:
+                return tuning_line(cents)
+            return None
         if take.phase != "waiting":
             return None
         waited = now - take.opened

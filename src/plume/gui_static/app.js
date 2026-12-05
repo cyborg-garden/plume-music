@@ -1655,11 +1655,15 @@ function drawLive() {
   const inInput = bandInInput(row);
   const band = inInput ? BAND_IN_INPUT_LINE : bandInMic(row) ? BAND_IN_MIC_LINE : '';
   /* An overload can stand for a whole take, and a howl through the band reads as one, so
-     the band in her input is said over it. A buzz or a dead input is still said first. */
+     the band in her input is said over it, and over her tuning, which a band in the input
+     muddles anyway. A buzz or a dead input is still said first. */
   const overloading = !!row && row.input_fault === 'overload';
-  const hint = S.liveLost ? 'Lost touch with plume gui. If it has closed, plume stop still ends the take.' : doc.message || (overloading && band ? band : doc.hint || band);
+  const tuning = !!row && !row.input_fault && typeof row.tuning_cents === 'number';
+  const hint = S.liveLost ? 'Lost touch with plume gui. If it has closed, plume stop still ends the take.' : doc.message || ((overloading || tuning) && band ? band : doc.hint || band);
   $('live-hint').hidden = !hint;
   $('live-hint').textContent = hint;
+  /* An overload she has fixed is good news, not a warning. */
+  $('live-hint').classList.toggle('warn', !(overloading && row.input_fixed && hint === doc.hint));
   /* Whether Live is recording, in plume ableton's own words. */
   const dawLine = typeof doc.daw === 'string' ? doc.daw : '';
   $('live-daw-line').hidden = !dawLine;

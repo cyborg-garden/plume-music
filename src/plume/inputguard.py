@@ -43,6 +43,12 @@ The tests:
   she is told once OVERLOAD_SAY slots within OVERLOAD_WINDOW_S held such a hop: one
   stray thump or hot strum fills one or two.  It stays said until OVERLOAD_CLEAR_S
   have passed with none, so it cannot flap, and what it had counted goes with it.
+  Once OVERLOAD_FIXED_S pass with none, it still stands but reads as fixed
+  (``overload_fixed``): the live page stops telling her to turn down a gain she has
+  already turned down, and says the level is fine now.  One full-scale hop takes
+  that back at once.  "Fine now" is said at most once every FINE_EVERY_S, so playing
+  that keeps clipping on and off reads as one standing overload, not a line that
+  flips between two.
 
   Two different things do this (a gain set too hot for how she plays, and knocks or
   a crackling connection over quiet playing), and from the signal alone they cannot
@@ -125,6 +131,13 @@ FULL_SLOT_S = 0.5
 OVERLOAD_SAY = 3
 OVERLOAD_WINDOW_S = 60.0
 OVERLOAD_CLEAR_S = 30.0
+#: Without one this long, a standing overload reads as fixed on the live page: well
+#: past the gaps between her hot strums (up to ten seconds, measured on a take that
+#: kept clipping on and off), and half of OVERLOAD_CLEAR_S.
+OVERLOAD_FIXED_S = 15.0
+#: "Fine now" at most once in this long: a second clean stretch inside it stays an
+#: overload until OVERLOAD_CLEAR_S ends it.
+FINE_EVERY_S = 60.0
 #: After a count-in ends, its last knock may still be ringing.
 COUNT_GRACE_S = 0.5
 #: The log's guess at the cause looks this far either side of a full-scale slot.  It
@@ -140,6 +153,20 @@ SILENT_LINE = "No sound from your input for a while."
 OVERLOAD_LINE = ("Your input is overloading. Turn its gain down a little. "
                  "If it is only pops or bumps, check your cable.")
 LINES = {"buzz": BUZZ_LINE, "silent": SILENT_LINE, "overload": OVERLOAD_LINE}
+#: The live page knows what the input is, so it names the one control to turn: the
+#: gain knob on an interface, the system's input level for a mic.
+OVERLOAD_DIRECT_LINE = ("Your input is too loud and distorting. Turn the gain knob on "
+                        "your interface down. If it is only pops or bumps, check your cable.")
+OVERLOAD_MIC_LINE = ("Your mic is too loud and distorting. Turn the input level down "
+                     "in your computer's sound settings.")
+OVERLOAD_FIXED_LINE = "Your input level is fine now."
+
+
+def overload_line(mode: str | None, fixed: bool = False) -> str:
+    """The live page's overload line for an input in ``mode`` ("direct" or "room")."""
+    if fixed:
+        return OVERLOAD_FIXED_LINE
+    return OVERLOAD_DIRECT_LINE if mode == "direct" else OVERLOAD_MIC_LINE
 
 
 def monitor_slot() -> np.ndarray:
@@ -237,6 +264,9 @@ class InputGuard:
         self.guess_bump_hops = 0
         self._full_slots: collections.deque = collections.deque()
         self._last_full_hop = -math.inf
+        #: A standing overload read as fixed, and the hop "fine now" was last said.
+        self._fixed = False
+        self._fine_at = -math.inf
         self._count_ended_hop = -math.inf
         #: Each hop over the last 2 * GUESS_AROUND_S: its level, NaN where nothing of
         #: hers sounded, +inf where it was at full scale.
@@ -262,6 +292,11 @@ class InputGuard:
             return None
         return ("buzz" if self.buzz else "overload" if self.overload
                 else "silent" if self.silent else None)
+
+    @property
+    def overload_fixed(self) -> bool:
+        """An overload still standing, read as fixed for the page (see _full_scale)."""
+        return self.fault == "overload" and self._fixed
 
     def feed(self, x) -> str | None:
         """Look at more input.  Returns a line to say, the first time a fault is
@@ -332,6 +367,7 @@ class InputGuard:
         if full:
             self.full_hops += 1
             self._last_full_hop = now
+            self._fixed = False
             if not self._full_slots or self._full_slots[-1] != slot:
                 self._full_slots.append(slot)
             if self._unguessed and self._unguessed[-1][0] == slot:
@@ -344,12 +380,17 @@ class InputGuard:
             self._full_slots.popleft()
         if len(self._full_slots) >= OVERLOAD_SAY and self.notices:
             self.overload = True
+        if (self.overload and not self._fixed
+                and now - self._last_full_hop >= OVERLOAD_FIXED_S / HOP_S
+                and now - self._fine_at >= FINE_EVERY_S / HOP_S):
+            self._fixed, self._fine_at = True, now
         # Long enough without one ends it, and what it had counted: the next starts
         # from nothing, so the line cannot flap at the edge of the count.
         if (now - self._last_full_hop >= OVERLOAD_CLEAR_S / HOP_S
                 and (self.overload or self._full_slots)):
             self._full_slots.clear()
             self.overload = False
+            self._fixed = False
             self._said.discard("overload")
 
     def _guess(self, hops: int) -> None:

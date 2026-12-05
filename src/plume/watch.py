@@ -301,6 +301,8 @@ class Listener:
             "playing": last.get("playing"), "playing_trusted": last.get("playing_trusted"),
             "fade_db": last.get("fade_db"),
             "input_fault": last.get("input_fault"),
+            "input_fixed": last.get("input_fixed"),
+            "tuning_cents": last.get("tuning_cents"),
             "band_in_mic": withdrawn,
         }
 

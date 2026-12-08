@@ -69,7 +69,7 @@ export const DAW_CAPABILITIES = ['record', 'sounds', 'track_names', 'agent_steps
 
 export const DAW_CAN = {
   ableton: {
-    record: { has: 'yes', how: 'plume ableton start', note: 'Start on this page makes Live record when Ableton Live is your DAW. From a terminal, plume ableton start does the same.' },
+    record: { has: 'yes', how: 'plume ableton start', note: 'Start on this page makes Live record when Ableton Live is your DAW.' },
     sounds: { has: 'no', note: 'Plume cannot switch sounds in Live yet. You choose each track\'s instrument.' },
     track_names: { has: 'yes', how: ABLETON_TRACKS.join(', ') },
     agent_steps: { has: 'yes', how: 'plume ableton' }

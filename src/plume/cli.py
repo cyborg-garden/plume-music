@@ -2712,6 +2712,31 @@ def cmd_watch(args):
     return {"ended": True}, "", 0
 
 
+def cmd_traces(args):
+    traces = _import("plume.traces")
+    got = traces.collect(args.paths)
+    rows, sources = got["traces"], got["sources"]
+    heard = sum(1 for t in rows if t["hears_her"])
+    payload = {"bars": len(rows), "heard_bars": heard, "sources": sources,
+               "schema": traces.SCHEMA, "out": args.out}
+    if args.out is not None:
+        try:
+            traces.write_ndjson(rows, args.out)
+        except OSError as e:
+            raise CliError(f"could not write {args.out}: {e.strerror or e}") from None
+    lines = []
+    for src in sources:
+        note = f"  ({src['skipped']})" if src["skipped"] else ""
+        heard_note = (f", {src['heard_bars']} where plume could hear you"
+                      if src.get("heard_bars") is not None else "")
+        lines.append(f"{src['path']}: {src['bars']} bars{heard_note}{note}")
+    lines.append(f"{len(rows)} bars in all, {heard} where plume could hear you.")
+    lines.append(f"wrote {args.out}" if args.out is not None
+                 else "nothing written: add --out FILE to save the traces")
+    code = 0 if rows else 1
+    return payload, "\n".join(lines), code
+
+
 def cmd_gui(args):
     gui = _import("plume.gui")
     try:
@@ -3645,6 +3670,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changes-only", dest="changes_only", action="store_true",
                    default=False, help="only lines where something changed")
     p.set_defaults(func=cmd_watch)
+
+    p = sub.add_parser(
+        "traces", parents=[common],
+        help="turn takes into training traces, one line per bar: what plume believed, "
+             "what the band chose, what you did where plume could hear you, and what "
+             "came next (reads the logs only; opens no audio device)",
+    )
+    p.add_argument("paths", nargs="+", metavar="PATH",
+                   help="a take folder, a folder of take folders, or a simlead --decisions log")
+    p.add_argument("--out", default=None, metavar="FILE",
+                   help="write the traces here as NDJSON, readable by you only")
+    p.set_defaults(func=cmd_traces)
 
     p = sub.add_parser(
         "gui", parents=[common],

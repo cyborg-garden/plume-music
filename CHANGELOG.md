@@ -32,6 +32,10 @@ what a player or an agent sees.
   as `band.mid`.
 - **A named output.** `plume lead` sends the sound to the output you name.
 - **Linux and Windows.** The suite runs on macOS, Linux and Windows.
+- **Training traces.** `plume traces` turns takes into one line per bar of what plume
+  believed, what the band chose, and what came next, for training a small model. It
+  says nothing about the player where plume could not hear her. See
+  [docs/traces.md](docs/traces.md).
 
 ### Changed
 
